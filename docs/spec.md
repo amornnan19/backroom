@@ -1,0 +1,366 @@
+# Backroom — multi-branch retail back office (Go API + Refine)
+
+> สรุป: แอปหลังบ้านร้านค้าหลายสาขา (สินค้า, stock, ใบสั่งซื้อ, order, พนักงาน, สิทธิ์)
+> เลือกโดเมนนี้เพราะบังคับให้ใช้ทุก provider และ hook ของ Refine และมีเงิน/stock
+> ซึ่งเป็นจุดที่ Go API ต้องถือกฎเอง ฝั่ง client (ลูกค้า) อยู่นอก spec นี้
+
+Status: draft v0.1. Scope: admin SPA and the Go admin API. The customer-facing
+client and its public API are out of scope and get their own spec.
+
+## 1. Goal
+
+Build one reference back office that exercises every Refine provider and every
+commonly used Refine hook against a Go REST API, so that the API conventions,
+the Refine data provider, and the shared UI pieces can be lifted into future
+projects unchanged.
+
+Success is measured by the coverage matrix in section 8: every row has a
+working screen and an end-to-end test.
+
+## 2. Why this domain
+
+| Need | What in the domain forces it |
+|---|---|
+| Multi-tenancy | Branches: every stock and order row belongs to one branch |
+| Relations, nested forms | Products with variants, orders with lines |
+| Tree data | Category hierarchy |
+| Wizard form | Purchase order: supplier, lines, review |
+| State machine, custom actions | Order and purchase-order status transitions |
+| Append-only data | Stock movement ledger (no update, no delete) |
+| Realtime | New and changed orders appear without reload |
+| Bulk operations | Bulk price change, bulk archive, CSV import of products |
+| Field- and row-level permissions | Cost price hidden from cashiers; staff see only their branches |
+| Audit trail | Who changed a price, who cancelled an order |
+| File upload | Product images |
+| Aggregates | Dashboard: sales, low stock, pending purchase orders |
+
+## 3. Architecture
+
+```
+Refine SPA (React, Vite)  --HTTPS, cookie session-->  Go admin API  -->  PostgreSQL
+                          <--SSE (live events)------
+```
+
+- The Go API is the only writer to the database and owns all migrations.
+- The SPA holds no business rule. Every permission and every invariant is
+  enforced by the API; the SPA only hides what the API would refuse.
+- Invariants live in the database where possible (`CHECK`, `UNIQUE`, foreign
+  keys, `NOT NULL`), so a later second service cannot bypass them.
+
+### Default stack (adjust before build; versions not yet checked)
+
+- Go: standard `net/http` router, `pgx` driver, `sqlc` for typed queries,
+  `goose` for migrations.
+- PostgreSQL 18 or later (built-in `uuidv7()`, used by seeds and ad-hoc SQL;
+  the API generates its own ids).
+- Contract: one OpenAPI document checked into the repo; TypeScript types for
+  the SPA are generated from it.
+- SPA: `@refinedev/core` with the Ant Design integration (`@refinedev/antd`).
+  Tables, forms, modal, drawer and steps forms use its hooks and components;
+  no second UI kit is added.
+
+## 4. Domain model
+
+All tables: `id`, `created_at`, `updated_at`, `version` (integer, starts at 1,
+incremented on every update). Money is integer satang.
+
+Ids: every primary key and foreign key is a UUIDv7 stored in a column of type
+`uuid` (never `text`). The Go API generates the id before insert, so it is
+known without `RETURNING` and can double as an idempotency key. There is no
+second internal id. Because a UUID cannot be read out over the phone, `orders`
+and `purchase_orders` also carry a human-readable number (below).
+
+| Resource | Key fields | Notes |
+|---|---|---|
+| `branches` | name, code (unique), is_active | The tenant |
+| `staff` | email (unique), name, password_hash, is_active, locale | Admin users |
+| `roles` | name, permissions (list of `resource:action`) | |
+| `staff_branches` | staff_id, branch_id, role_id | Role is per branch |
+| `categories` | name, parent_id (nullable), position | Tree, max depth 4 |
+| `products` | sku (unique), name, category_id, status (draft, active, archived), price, cost_price, image_upload_id | Global across branches |
+| `product_variants` | product_id, sku (unique), name, price_delta | Edited inside the product form |
+| `suppliers` | name, phone, email | |
+| `stock_levels` | branch_id, variant_id, on_hand, reserved | Cached balance; `CHECK (on_hand >= 0)` |
+| `stock_movements` | branch_id, variant_id, delta, reason (purchase, sale, adjustment, transfer), ref_type, ref_id, staff_id | Append-only ledger |
+| `purchase_orders` | po_number (unique), branch_id, supplier_id, status (draft, ordered, received, cancelled), total | `po_number` like `PO-BKK-2612-00042` |
+| `purchase_order_lines` | purchase_order_id, variant_id, qty, unit_cost | |
+| `customers` | name, phone, email | Read-mostly from admin |
+| `orders` | order_number (unique), branch_id, customer_id, status (pending, paid, packed, shipped, completed, cancelled, refunded), total | `order_number` like `BKK-2612-00042`: branch code, year-month, per-branch monthly counter allocated under a row lock |
+| `order_lines` | order_id, variant_id, qty, unit_price, name_snapshot | Price and name are snapshots |
+| `uploads` | path, mime, size, staff_id | |
+| `audit_logs` | staff_id, branch_id, resource, action, record_id, data, previous_data, name | Written by the API only |
+
+### Rules the API owns
+
+1. `stock_levels.on_hand` equals the sum of `stock_movements.delta` for that
+   branch and variant. Both are written in one transaction, level row locked
+   first (`SELECT ... FOR UPDATE`), always in ascending `variant_id` order.
+2. `stock_movements` has no update and no delete endpoint. A mistake is fixed
+   by a compensating movement.
+3. Status changes go only through the transition endpoint (5.7). A plain
+   `PATCH` that includes `status` is rejected with 422.
+4. Receiving a purchase order creates one `purchase` movement per line, once.
+   Receiving twice returns 409.
+5. Cancelling or refunding an order returns stock exactly once.
+6. An update whose `version` does not match the stored row returns 409.
+
+## 5. API conventions
+
+Base path `/api/v1`. JSON only. These conventions are the reusable part: the
+Refine data provider is written once against them.
+
+### 5.1 Mapping to the Refine data provider
+
+| Provider method | Request | Response body |
+|---|---|---|
+| `getList` | `GET /{resource}?page&per_page&sort&filters` | `{ "data": [...], "total": n }` |
+| `getOne` | `GET /{resource}/{id}` | `{ "data": {...} }` |
+| `getMany` | `GET /{resource}?ids=<uuid>,<uuid>` (max 100) | `{ "data": [...] }` |
+| `create` | `POST /{resource}` | `{ "data": {...} }`, 201 |
+| `update` | `PATCH /{resource}/{id}` | `{ "data": {...} }` |
+| `deleteOne` | `DELETE /{resource}/{id}` | `{ "data": {...} }` |
+| `createMany` | `POST /{resource}/bulk` with `{ "items": [...] }` | `{ "data": [...] }` |
+| `updateMany` | `PATCH /{resource}/bulk` with `{ "ids": [...], "variables": {...} }` | `{ "data": [...] }` |
+| `deleteMany` | `DELETE /{resource}/bulk` with `{ "ids": [...] }` | `{ "data": [...] }` |
+| `custom` | any path under `/api/v1` | endpoint-specific |
+| `getApiUrl` | returns the base path | |
+
+Bulk endpoints are all-or-nothing: one transaction, at most 500 items.
+
+### 5.2 Pagination and sorting
+
+- `page` (from 1), `per_page` (default 20, max 100). `per_page=0` is not
+  allowed; a select that needs everything pages through.
+- `sort=-created_at,name`: comma-separated, `-` prefix for descending.
+- A second list mode for infinite scroll: `?cursor=<opaque>&per_page=` returns
+  `{ "data": [...], "next_cursor": "..." | null }`. Used by `stock_movements`
+  and `audit_logs`, which grow without bound.
+
+### 5.3 Filters
+
+`filters` is the URL-encoded JSON of Refine's `CrudFilters` array, passed
+through unchanged, so every operator and nested `or`/`and` group survives:
+
+```json
+[
+  { "field": "status", "operator": "in", "value": ["draft", "active"] },
+  { "operator": "or", "value": [
+    { "field": "name", "operator": "contains", "value": "shirt" },
+    { "field": "sku", "operator": "startswith", "value": "TS-" }
+  ]}
+]
+```
+
+- Each resource declares an allowlist of `field -> operators`. Anything
+  outside it returns 422; a field name never reaches SQL as text.
+- Operators to implement: `eq ne lt gt lte gte in nin contains ncontains
+  startswith endswith between nbetween null nnull or and`. The case-sensitive
+  variants (`eqs`, `containss`, and so on) are accepted where the plain one is.
+- Group nesting depth is capped at 3, total conditions at 20.
+- Relation fields use a dotted name from the allowlist, for example
+  `category.id`.
+
+### 5.4 Errors
+
+One shape, matching Refine's `HttpError`, so server validation lands on the
+form fields without glue code:
+
+```json
+{ "statusCode": 422, "message": "Validation failed",
+  "errors": { "sku": ["SKU already exists"], "price": ["Must be 0 or more"] } }
+```
+
+| Status | Meaning | SPA behaviour |
+|---|---|---|
+| 401 | No or expired session | `authProvider.onError` logs out, redirects to login |
+| 403 | Authenticated, not allowed | Notification; no logout |
+| 404 | Missing or in another tenant | Refine error component |
+| 409 | Version conflict or illegal transition | Notification with a reload action |
+| 422 | Validation | Field errors |
+
+### 5.5 Authentication
+
+Opaque server-side session in an `HttpOnly`, `Secure`, `SameSite=Lax` cookie;
+sessions stored in PostgreSQL so they can be revoked. Unsafe methods require
+an `X-CSRF-Token` header whose value is returned by `GET /auth/me`.
+
+| Refine method | Endpoint |
+|---|---|
+| `login` | `POST /auth/login` |
+| `logout` | `POST /auth/logout` |
+| `check`, `getIdentity` | `GET /auth/me` |
+| `getPermissions` | `GET /auth/permissions` (for the active tenant) |
+| `register` | `POST /auth/invitations/{token}/accept` (invite-only; no open sign-up) |
+| `forgotPassword` | `POST /auth/password/forgot` (always 204) |
+| `updatePassword` | `POST /auth/password/reset` (token) and `POST /auth/password` (signed in) |
+| `updateIdentity` | `PATCH /auth/me` (name, locale, avatar) |
+
+Login is rate-limited per account and per address.
+
+### 5.6 Multi-tenancy
+
+- The active branch is part of the SPA URL (`/b/{branchCode}/orders`) and is
+  sent on every request as `X-Branch-Id`.
+- The API checks the header against `staff_branches` on every request; a
+  branch the staff member does not belong to returns 403.
+- Tenant-scoped resources (`stock_levels`, `stock_movements`,
+  `purchase_orders`, `orders`) are always filtered by it. A record of another
+  branch returns 404, not 403.
+- Global resources (`products`, `categories`, `suppliers`, `customers`) ignore
+  the header for reads; writes need a role with the matching permission.
+
+### 5.7 Custom endpoints
+
+| Endpoint | Used by |
+|---|---|
+| `POST /orders/{id}/transitions` with `{ "to": "packed", "version": 3 }` | `useCustomMutation` |
+| `POST /purchase-orders/{id}/transitions` | `useCustomMutation` |
+| `POST /stock-adjustments` with `{ variant_id, delta, note }` | `useCustomMutation` |
+| `GET /dashboard/summary?from&to` | `useCustom` |
+| `GET /dashboard/sales-series?from&to&bucket=day` | `useCustom` |
+| `POST /uploads` (multipart, images only, 5 MB) | upload field |
+| `GET /categories/tree` | tree view |
+| `PATCH /categories/reorder` with `{ id, parent_id, position }` | drag and drop |
+
+### 5.8 Realtime
+
+`GET /live?channels=resources/orders,resources/stock_levels` is a Server-Sent
+Events stream, authenticated by the session cookie and scoped to the active
+branch. Event data matches Refine's live event:
+
+```json
+{ "channel": "resources/orders", "type": "updated",
+  "payload": { "ids": ["019400a2-7c3e-7b1a-9f2d-3a5e8c1b4d60"] },
+  "date": "2026-12-17T08:00:00Z" }
+```
+
+Types: `created`, `updated`, `deleted`. Events carry ids only; the SPA
+refetches through the normal endpoints, so permissions are never bypassed.
+The API fans events out with PostgreSQL `LISTEN/NOTIFY`, emitted after commit.
+`liveProvider.publish` is not implemented: clients never publish.
+
+### 5.9 Audit log
+
+The API writes the audit row in the same transaction as the change. The SPA's
+`auditLogProvider.create` is a deliberate no-op, because a client-written
+audit trail can be forged or skipped.
+
+- `auditLogProvider.get` -> `GET /audit-logs?resource=&record_id=` (cursor list)
+- `auditLogProvider.update` -> `PATCH /audit-logs/{id}` with `{ "name": "..." }`
+  (labels an entry; `data` is immutable)
+
+### 5.10 Access control
+
+Permissions are strings `resource:action`, with actions `list show create edit
+delete` plus named ones (`orders:refund`, `products:view_cost`,
+`stock:adjust`). `accessControlProvider.can` answers from the cached result
+of `GET /auth/permissions`. Field-level rules are applied by the API too:
+without `products:view_cost`, `cost_price` is absent from every response and
+rejected on write.
+
+## 6. Screens
+
+| Screen | Contents |
+|---|---|
+| Login, forgot password, reset password, accept invitation | Auth pages |
+| Dashboard | Summary cards, sales chart, low-stock table, live order feed |
+| Products | Table with saved filters in the URL, bulk actions, CSV import and export; create/edit page with nested variants and image upload; auto-save on edit |
+| Categories | Tree with drag-and-drop reorder; create and edit in a modal |
+| Suppliers | Table; create and edit in a drawer |
+| Purchase orders | Table; three-step create wizard; show page with receive and cancel actions |
+| Stock | Levels table per branch; adjust action; movement history with infinite scroll |
+| Orders | Live table; show page with lines, timeline and transition buttons |
+| Customers | Table and show page with order history (read-only) |
+| Staff, Roles | Invite staff, assign branch and role; permission matrix editor |
+| Audit log | Global list, and a history tab on each show page |
+| Profile | Name, locale, password |
+| Shell | Branch switcher, menu, breadcrumb, command palette, language switcher, light and dark theme |
+
+## 7. Out of scope
+
+- Customer-facing client and its public API.
+- Payments. Order status `paid` is set by a transition, with no gateway.
+- Transfers between branches (the `transfer` reason is reserved).
+- Reports beyond the dashboard, email delivery beyond password reset and
+  invitation, mobile layout below 768 px.
+
+## 8. Coverage matrix
+
+Done means every row has a screen and an end-to-end test. Rows marked (verify)
+name a Refine feature taken from memory, to be confirmed against the Refine
+docs for the installed version before build.
+
+| Refine feature | Where it is exercised |
+|---|---|
+| `getList`, server pagination, multi-column sort | Products table |
+| Every filter operator, `or`/`and` groups | Products advanced filter |
+| `syncWithLocation` | Products, orders tables |
+| `getOne`, `useShow` | Order show page |
+| `getMany`, `useSelect` with server search | Category and supplier pickers |
+| `create`, `update` with server validation errors | Product form (duplicate SKU) |
+| `deleteOne` | Supplier delete |
+| `createMany` | Product CSV import, `useImport` (verify) |
+| `updateMany` | Bulk price change, bulk archive |
+| `deleteMany` | Bulk delete of draft products |
+| `useExport` (verify) | Product export |
+| `custom`, `useCustom` | Dashboard |
+| `useCustomMutation` | Order transitions, stock adjustment |
+| `useInfiniteList` | Stock movements, audit log |
+| `mutationMode: pessimistic` | Orders, stock (anything with money or stock) |
+| `mutationMode: optimistic` | Category rename and reorder |
+| `mutationMode: undoable` | Supplier delete, product archive |
+| `autoSave` | Product edit |
+| `warnWhenUnsavedChanges` | Product and purchase-order forms |
+| `useModalForm` | Categories |
+| `useDrawerForm` | Suppliers |
+| `useStepsForm` (verify) | Purchase-order wizard |
+| `useInvalidate` | After a transition: order, stock levels, dashboard |
+| Optimistic concurrency (409) | Two tabs editing one product |
+| `authProvider`: all ten methods | Auth pages, profile |
+| `accessControlProvider`, `CanAccess`, button-level checks | Cashier vs manager; hidden cost price |
+| Multi-tenancy | Branch switcher, tenant in route |
+| `liveProvider`, `liveMode: auto` | Orders table, dashboard feed |
+| `liveMode: manual` | Order show page: "this order changed, reload" |
+| `auditLogProvider` | History tab, audit log page |
+| `i18nProvider` | Thai and English, including server error messages |
+| `notificationProvider` | Success, error, undo countdown |
+| Router integration, nested resources | `/b/{branch}/products/{id}/variants` |
+| Menu, breadcrumb, document title | Shell |
+| Command palette (kbar) (verify) | Shell |
+| Multiple data providers | `default`, plus a second one for `/audit-logs` cursor lists |
+| Resource `meta` | Passing tenant and cursor mode to the provider |
+
+## 9. Tests
+
+- Go: every rule in section 4 has a test. The stock rules run concurrently
+  (parallel receive, parallel cancel) and must hold on three consecutive runs.
+- Go: filter parser is tested per operator, plus rejection of unlisted fields,
+  over-deep groups, and SQL metacharacters in values.
+- Go: tenant isolation: every tenant-scoped endpoint is called with another
+  branch's id and must return 404 or 403.
+- End-to-end: one browser test per matrix row, each saving a screenshot.
+
+## 10. Milestones
+
+1. Contract: OpenAPI document, migrations, seed data, auth, the generic list
+   endpoint with filters and sorting.
+2. Refine data provider and auth provider; products, categories, suppliers.
+3. Multi-tenancy, roles, access control, staff.
+4. Stock ledger, purchase orders, orders, transitions.
+5. Live events, audit log, dashboard.
+6. Import and export, i18n, command palette, remaining matrix rows.
+7. Extract: data provider, filter parser, and list/form helpers into reusable
+   packages.
+
+## 11. Open decisions
+
+- D1. UI integration: decided, Ant Design. Rejected: headless core with
+  shadcn/ui (more control, but every table and form component written by hand).
+- D2. Ids: decided, UUIDv7 as the only id. Rejected: bigint (guessable, leaks
+  row counts to the future client API); bigint primary key plus a public
+  `uuid` column (narrower foreign keys, but a second index per table, an id
+  translation on every request and join-based relation filters, which is not
+  worth it below hundreds of millions of rows).
+- D3. Sessions: PostgreSQL (assumed) or Redis.
+- D4. SSE (assumed) or WebSocket for live events.
+- D5. Whether products are global (assumed) or per branch.

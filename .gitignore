@@ -1,0 +1,25 @@
+# Secrets and local config
+.env
+.env.*
+!.env.example
+
+# Go
+/apps/api/bin/
+/apps/api/tmp/
+*.test
+*.out
+
+# Node
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+
+# Agent working files: this repository is public, so plans are never committed
+.claude/plans/
+.claude/worktrees/
