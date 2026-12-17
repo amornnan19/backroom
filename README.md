@@ -17,6 +17,25 @@ A customer-facing client is planned as a further app under `apps/`. Its public
 routes will live in `apps/api` beside the admin routes, so one Go module holds
 every business rule. Both are out of scope for the current spec.
 
+## Getting started
+
+Needs Go 1.27, Docker with Compose, and `make`.
+
+```
+make env      # create .env from .env.example
+make db-up    # start PostgreSQL 18 on 127.0.0.1:54320 and wait for it
+make run      # run the API on 127.0.0.1:8080
+```
+
+Then `curl 127.0.0.1:8080/readyz` returns `{"status":"ready"}`.
+
+`make help` lists every target. `make test` and `make check` need no database.
+`make db-reset` deletes the local database volume. `make migrate` and
+`make seed` exist but report that their data arrives with issues #4 and #5.
+
+The database credentials in `compose.yaml` and `.env.example` are for the
+local container only. Real configuration goes in `.env`, which git ignores.
+
 ## Rules that hold across apps
 
 - Only `apps/api` runs migrations and writes to the database.
