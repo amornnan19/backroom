@@ -75,3 +75,14 @@ instead.` comes from `ThemedSider` in `@refinedev/antd` 6.0.3, which renders
 
 `pnpm build` produces one JavaScript chunk of 1,090 kB (348 kB gzip). It is not
 optimised yet; Vite warns about it.
+
+## API types
+
+`src/api/schema.d.ts` is generated from `apps/api/openapi.yaml` with
+`openapi-typescript` 7.13.0 (`make admin-generate`, or `pnpm gen:api`). It is
+committed, never edited by hand, and excluded from Prettier and ESLint.
+`src/api/index.ts` re-exports it with a few aliases; every type that describes
+the API is imported from there and none is declared by hand.
+
+`make admin-check` (and CI) runs `pnpm gen:api:check` first, which fails when
+the document changed and the types were not regenerated.
