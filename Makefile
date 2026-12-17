@@ -71,3 +71,12 @@ check: ## Format check, vet and tests for the API
 	cd apps/api && go vet ./...
 	@$(MAKE) --no-print-directory generate-check
 	cd apps/api && go test -race ./...
+
+admin-install: ## Install the admin app's dependencies from the lockfile
+	cd apps/admin && pnpm install --frozen-lockfile
+
+admin-dev: ## Run the admin app's dev server on port 5173
+	cd apps/admin && pnpm dev
+
+admin-check: ## Format check, lint, type check, tests and build for the admin app
+	cd apps/admin && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build
