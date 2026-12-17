@@ -313,9 +313,9 @@ rejected on write.
 
 ## 8. Coverage matrix
 
-Done means every row has a screen and an end-to-end test. Rows marked (verify)
-name a Refine feature taken from memory, to be confirmed against the Refine
-docs for the installed version before build.
+Done means every row has a screen and an end-to-end test. Every Refine
+feature named here was checked against the Refine documentation on 2026-12-17;
+check again against the installed version when `apps/admin` is scaffolded.
 
 | Refine feature | Where it is exercised |
 |---|---|
@@ -326,10 +326,10 @@ docs for the installed version before build.
 | `getMany`, `useSelect` with server search | Category and supplier pickers |
 | `create`, `update` with server validation errors | Product form (duplicate SKU) |
 | `deleteOne` | Supplier delete |
-| `createMany` | Product CSV import, `useImport` (verify) |
+| `createMany`, `useImport` | Product CSV import. `useImport` (`@refinedev/core`) parses the file in the browser and defaults to one batch of unlimited size, so it is always given `batchSize: 500`, the API's bulk limit |
 | `updateMany` | Bulk price change, bulk archive |
 | `deleteMany` | Bulk delete of draft products |
-| `useExport` (verify) | Product export |
+| `useExport` | Product export. `useExport` (`@refinedev/core`) pages through `getList` in the browser, 20 rows a request by default; it is given `pageSize: 100`, the API's maximum, and the active filters and sorters |
 | `custom`, `useCustom` | Dashboard |
 | `useCustomMutation` | Order transitions, stock adjustment |
 | `useInfiniteList` | Stock movements, audit log |
@@ -340,7 +340,7 @@ docs for the installed version before build.
 | `warnWhenUnsavedChanges` | Product and purchase-order forms |
 | `useModalForm` | Categories |
 | `useDrawerForm` | Suppliers |
-| `useStepsForm` (verify) | Purchase-order wizard |
+| `useStepsForm` | Purchase-order wizard (`@refinedev/antd`; returns `current`, `gotoStep`, `stepsProps`, `formProps`, `saveButtonProps`, `submit`) |
 | `useInvalidate` | After a transition: order, stock levels, dashboard |
 | Optimistic concurrency (409) | Two tabs editing one product |
 | `authProvider`: all ten methods | Auth pages, profile |
@@ -353,7 +353,7 @@ docs for the installed version before build.
 | `notificationProvider` | Success, error, undo countdown |
 | Router integration, nested resources | `/b/{branch}/products/{id}/variants` |
 | Menu, breadcrumb, document title | Shell |
-| Command palette (kbar) (verify) | Shell |
+| Command palette | Shell (`@refinedev/kbar`: `RefineKbarProvider` around `Refine`, `RefineKbar` inside it) |
 | Multiple data providers | `default`, plus a second one for `/audit-logs` cursor lists |
 | Resource `meta` | Passing tenant and cursor mode to the provider |
 
