@@ -41,6 +41,11 @@ repeat. The repository is public: no real credentials or personal data, and
 - Parse and validate ids before running SQL.
 - `pgx.ErrNoRows` is a 404 for the main resource only; wrap a failed secondary
   lookup in `httpx.Internal`.
+- List handlers call `listquery.Parse`, then `Select`/`Count` with the tenant
+  filter as `base`; never build a list from a bare `Where()`. Every field in a
+  `Resource` is filterable and sortable, so a field the caller may not see
+  (`cost_price` without `products:view_cost`) must be absent from the
+  `Resource` passed to `Parse`.
 - Any `http.ResponseWriter` wrapper implements `Unwrap()`, and if it tracks
   whether the response has started, `FlushError()` and `Flush()` too
   (`http.ResponseController` calls `FlushError` before unwrapping).
