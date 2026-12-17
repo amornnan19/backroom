@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/amornnan19/backroom/apps/api/internal/auth/password"
 	"github.com/amornnan19/backroom/apps/api/internal/seed"
 	"github.com/amornnan19/backroom/apps/api/internal/testdb"
 )
@@ -75,6 +76,25 @@ func TestRunsClean(t *testing.T) {
 			t.Errorf("%s has no rows after the seed", table)
 		}
 	}
+}
+
+func TestRerunKeepsExistingHashes(t *testing.T) {
+	pool := seeded(t)
+	before := rowsOf(t, pool, `select id::text || ' ' || password_hash from staff order by id`)
+	if err := seed.Run(context.Background(), pool); err != nil {
+		t.Fatal(err)
+	}
+	if after := rowsOf(t, pool, `select id::text || ' ' || password_hash from staff order by id`); !slices.Equal(before, after) {
+		t.Error("a second run rehashed a staff password")
+	}
+	// A row that is back on the placeholder gets a hash again; others stay.
+	if _, err := pool.Exec(context.Background(), `update staff set password_hash = '!' where email = 'owner@backroom.test'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Run(context.Background(), pool); err != nil {
+		t.Fatal(err)
+	}
+	expectNone(t, pool, "staff on the placeholder after a rerun", `select email from staff where password_hash = '!'`)
 }
 
 func TestRepeatable(t *testing.T) {
@@ -231,7 +251,23 @@ func TestCoverage(t *testing.T) {
 
 func TestNoSecrets(t *testing.T) {
 	pool := seeded(t)
-	expectNone(t, pool, "staff with a usable password hash", `select email from staff where password_hash <> '!'`)
+	expectNone(t, pool, "staff still on the placeholder hash", `select email from staff where password_hash = '!'`)
+	hashes := rowsOf(t, pool, `select password_hash from staff order by email`)
+	if len(hashes) != 6 {
+		t.Fatalf("%d staff hashes, want 6", len(hashes))
+	}
+	for _, h := range hashes {
+		if ok, _, err := password.Verify(context.Background(), seed.DevPassword, h); err != nil || !ok {
+			t.Errorf("a seeded hash does not verify against the development password: %v", err)
+		}
+		if ok, _, _ := password.Verify(context.Background(), "not-the-dev-password", h); ok {
+			t.Error("a seeded hash accepts another password")
+		}
+	}
+	// The password itself appears nowhere in the stored data.
+	if got := rowsOf(t, pool, `select email from staff where position($1 in password_hash) > 0`, seed.DevPassword); len(got) != 0 {
+		t.Errorf("hashes that contain the password in clear: %v", got)
+	}
 	expectNone(t, pool, "staff emails outside .test", `select email from staff where email !~ '\.test$'`)
 	expectNone(t, pool, "customer, supplier emails outside .test", `
 		select email from customers where email !~ '\.test$'

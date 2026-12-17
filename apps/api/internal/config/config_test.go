@@ -17,7 +17,9 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	if cfg.Env != "development" || cfg.HTTPAddr != ":8080" || cfg.LogLevel != slog.LevelInfo ||
-		cfg.ShutdownTimeout != 15*time.Second || cfg.DatabaseURL != "postgres://u:p@h/db" {
+		cfg.ShutdownTimeout != 15*time.Second || cfg.DatabaseURL != "postgres://u:p@h/db" ||
+		!cfg.CookieSecure || cfg.TrustProxy || len(cfg.AllowedOrigins) != 0 ||
+		cfg.PublicURL != "http://localhost:5173" || cfg.Mailer != "none" {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 }
@@ -45,6 +47,15 @@ func TestLoadInvalid(t *testing.T) {
 		{"bad timeout", "SHUTDOWN_TIMEOUT", "soon"},
 		{"zero timeout", "SHUTDOWN_TIMEOUT", "0s"},
 		{"negative timeout", "SHUTDOWN_TIMEOUT", "-1s"},
+		{"bad cookie secure", "COOKIE_SECURE", "yes"},
+		{"bad trust proxy", "TRUST_PROXY", "1"},
+		{"origin with a path", "ALLOWED_ORIGINS", "https://a.example.com/admin"},
+		{"origin without scheme", "ALLOWED_ORIGINS", "a.example.com"},
+		{"origin with another scheme", "ALLOWED_ORIGINS", "ftp://a.example.com"},
+		{"one bad origin in a list", "ALLOWED_ORIGINS", "https://a.example.com,nope"},
+		{"public url without scheme", "PUBLIC_URL", "admin.example.com"},
+		{"public url with a query", "PUBLIC_URL", "https://admin.example.com/?x=1"},
+		{"unknown mailer", "MAILER", "smtp"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -84,5 +95,52 @@ func TestLoadErrorNeverContainsDatabaseURL(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "s3cretpass") || strings.Contains(err.Error(), secret) {
 		t.Fatalf("error leaks the database url: %q", err)
+	}
+}
+
+func TestLoadAuthSettings(t *testing.T) {
+	cfg, err := Load(env(map[string]string{
+		"DATABASE_URL": "x", "COOKIE_SECURE": "false", "TRUST_PROXY": "true",
+		"ALLOWED_ORIGINS": " https://Admin.Example.com, http://localhost:5173/ ,", "PUBLIC_URL": "https://admin.example.com/",
+		"MAILER": "log",
+	}))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.CookieSecure || !cfg.TrustProxy || cfg.PublicURL != "https://admin.example.com" || cfg.Mailer != "log" {
+		t.Fatalf("unexpected config: %+v", cfg)
+	}
+	if got := strings.Join(cfg.AllowedOrigins, " "); got != "https://admin.example.com http://localhost:5173" {
+		t.Fatalf("AllowedOrigins = %q", got)
+	}
+}
+
+func TestLoadRefusesUnsafeProduction(t *testing.T) {
+	for _, c := range []struct{ name, key, val string }{
+		{"log mailer", "MAILER", "log"},
+		{"insecure cookie", "COOKIE_SECURE", "false"},
+	} {
+		_, err := Load(env(map[string]string{"DATABASE_URL": "x", "APP_ENV": "production", c.key: c.val}))
+		if err == nil || !strings.Contains(err.Error(), c.key) {
+			t.Errorf("%s in production: %v, want an error naming %s", c.name, err, c.key)
+		}
+		if _, err := Load(env(map[string]string{"DATABASE_URL": "x", "APP_ENV": "development", c.key: c.val})); err != nil {
+			t.Errorf("%s in development: %v", c.name, err)
+		}
+	}
+	if _, err := Load(env(map[string]string{"DATABASE_URL": "x", "APP_ENV": "production", "MAILER": "none"})); err != nil {
+		t.Errorf("production with the none mailer: %v", err)
+	}
+}
+
+func TestAllowedOriginsDropDefaultPorts(t *testing.T) {
+	cfg, err := Load(env(map[string]string{"DATABASE_URL": "x",
+		"ALLOWED_ORIGINS": "https://a.example.com:443, http://b.example.com:80, https://c.example.com:8443, http://d.example.com:443, https://e.example.com:80, http://[::1]:80"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "https://a.example.com http://b.example.com https://c.example.com:8443 http://d.example.com:443 https://e.example.com:80 http://[::1]"
+	if got := strings.Join(cfg.AllowedOrigins, " "); got != want {
+		t.Errorf("AllowedOrigins = %q, want %q", got, want)
 	}
 }

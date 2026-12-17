@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -15,6 +17,20 @@ type Config struct {
 	DatabaseURL     string
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
+
+	// CookieSecure sets the Secure attribute on the session cookie.
+	CookieSecure bool
+	// TrustProxy makes the API read the client address and scheme from
+	// X-Forwarded-For and X-Forwarded-Proto. Set it only behind a proxy that
+	// overwrites those headers.
+	TrustProxy bool
+	// AllowedOrigins are extra origins (scheme://host[:port], lower case)
+	// accepted by the origin check besides the request's own.
+	AllowedOrigins []string
+	// PublicURL is the address of the admin SPA, used in links sent by mail.
+	PublicURL string
+	// Mailer is "none" or "log".
+	Mailer string
 }
 
 // Load reads and validates the configuration. Every invalid or missing value
@@ -73,8 +89,92 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 
+	var err error
+	if cfg.CookieSecure, err = parseBool(getenv("COOKIE_SECURE"), true); err != nil {
+		errs = append(errs, errors.New("COOKIE_SECURE must be true or false"))
+	}
+	if cfg.TrustProxy, err = parseBool(getenv("TRUST_PROXY"), false); err != nil {
+		errs = append(errs, errors.New("TRUST_PROXY must be true or false"))
+	}
+	if cfg.Env == "production" && !cfg.CookieSecure {
+		errs = append(errs, errors.New("COOKIE_SECURE=false is not allowed when APP_ENV is production"))
+	}
+
+	for _, o := range strings.Split(getenv("ALLOWED_ORIGINS"), ",") {
+		if strings.TrimSpace(o) == "" {
+			continue
+		}
+		norm, ok := normalizeOrigin(strings.TrimSpace(o))
+		if !ok {
+			errs = append(errs, errors.New("ALLOWED_ORIGINS must be a comma-separated list of origins such as https://admin.example.com"))
+			break
+		}
+		cfg.AllowedOrigins = append(cfg.AllowedOrigins, norm)
+	}
+
+	cfg.PublicURL = "http://localhost:5173"
+	if v := getenv("PUBLIC_URL"); v != "" {
+		if norm, ok := normalizePublicURL(v); ok {
+			cfg.PublicURL = norm
+		} else {
+			errs = append(errs, errors.New("PUBLIC_URL must be an http or https address such as https://admin.example.com"))
+		}
+	}
+
+	cfg.Mailer = getenv("MAILER")
+	switch cfg.Mailer {
+	case "":
+		cfg.Mailer = "none"
+	case "none", "log":
+	default:
+		errs = append(errs, errors.New("MAILER must be one of none, log"))
+	}
+	if cfg.Mailer == "log" && cfg.Env == "production" {
+		errs = append(errs, errors.New("MAILER=log is not allowed when APP_ENV is production: it writes reset links to the log"))
+	}
+
 	if err := errors.Join(errs...); err != nil {
 		return Config{}, fmt.Errorf("invalid configuration: %w", err)
 	}
 	return cfg, nil
+}
+
+// parseBool accepts exactly "true" or "false"; empty means def.
+func parseBool(v string, def bool) (bool, error) {
+	switch v {
+	case "":
+		return def, nil
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	}
+	return def, errors.New("not a boolean")
+}
+
+// normalizeOrigin returns scheme://host[:port] in lower case, and false when s
+// is anything else (a path, query, user info, another scheme).
+func normalizeOrigin(s string) (string, bool) {
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.Hostname() == "" ||
+		u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+		return "", false
+	}
+	scheme, host := strings.ToLower(u.Scheme), strings.ToLower(u.Host)
+	// The browser never writes a default port in Origin, so neither do we.
+	if (scheme == "https" && strings.HasSuffix(host, ":443")) || (scheme == "http" && strings.HasSuffix(host, ":80")) {
+		host = host[:strings.LastIndex(host, ":")]
+	}
+	return scheme + "://" + host, true
+}
+
+// normalizePublicURL accepts an http or https address, with an optional path,
+// and returns it without a trailing slash.
+func normalizePublicURL(s string) (string, bool) {
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+		u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+		return "", false
+	}
+	return strings.TrimRight(u.String(), "/"), true
 }

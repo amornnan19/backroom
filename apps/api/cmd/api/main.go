@@ -14,10 +14,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/amornnan19/backroom/apps/api/internal/auth"
 	"github.com/amornnan19/backroom/apps/api/internal/config"
 	"github.com/amornnan19/backroom/apps/api/internal/database"
 	"github.com/amornnan19/backroom/apps/api/internal/httpserver"
 	"github.com/amornnan19/backroom/apps/api/internal/logging"
+	"github.com/amornnan19/backroom/apps/api/internal/mailer"
 )
 
 func main() {
@@ -102,7 +104,21 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, h hooks) (e
 
 	baseCtx, cancelBase := context.WithCancel(context.Background())
 	defer cancelBase()
-	srv := httpserver.New(cfg, log, pool)
+	authn := auth.New(pool, log, mailer.New(cfg.Mailer, log), auth.Options{
+		CookieSecure: cfg.CookieSecure,
+		TrustProxy:   cfg.TrustProxy,
+		PublicURL:    cfg.PublicURL,
+	})
+	// Deferred after the pool's close (which therefore runs later): the auth
+	// workers use the pool, and are stopped once the HTTP server is done.
+	defer func() {
+		cctx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		defer cancel()
+		if err := authn.Close(cctx); err != nil {
+			log.Warn("auth workers did not finish in time")
+		}
+	}()
+	srv := httpserver.New(cfg, log, pool, authn.Routes)
 	srv.BaseContext = func(net.Listener) context.Context { return baseCtx }
 	if h.wrap != nil {
 		srv.Handler = h.wrap(srv.Handler)

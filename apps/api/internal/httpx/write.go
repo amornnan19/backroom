@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -42,6 +44,10 @@ type errorBody struct {
 func Write(w http.ResponseWriter, e *Error) {
 	if !validStatus(e.Status) {
 		e = Internal(nil)
+	}
+	if e.retryAfter > 0 {
+		secs := int64((e.retryAfter + time.Second - 1) / time.Second)
+		w.Header().Set("Retry-After", strconv.FormatInt(secs, 10))
 	}
 	WriteJSON(w, e.Status, errorBody{StatusCode: e.Status, Message: e.Message, Errors: e.Fields})
 }

@@ -11,10 +11,11 @@ import (
 )
 
 // New builds the HTTP server. Chain, outermost first: request id, access log,
-// recoverer. The access log wraps the recoverer so a recovered panic is logged
-// as a 500.
-func New(cfg config.Config, log *slog.Logger, db Pinger) *http.Server {
-	return newServer(cfg, log, db, defaultPingTimeout, nil)
+// recoverer, origin check. The access log wraps the recoverer so a recovered
+// panic is logged as a 500. register adds the application routes to the mux;
+// it may be nil.
+func New(cfg config.Config, log *slog.Logger, db Pinger, register func(mux *http.ServeMux)) *http.Server {
+	return newServer(cfg, log, db, defaultPingTimeout, register)
 }
 
 func newServer(cfg config.Config, log *slog.Logger, db Pinger, pingTimeout time.Duration, extra func(*http.ServeMux)) *http.Server {
@@ -30,6 +31,7 @@ func newServer(cfg config.Config, log *slog.Logger, db Pinger, pingTimeout time.
 	}
 
 	var h http.Handler = mux
+	h = originCheck(cfg, h)
 	h = recoverer(log, h)
 	h = accessLog(log, h)
 	h = requestID(h)

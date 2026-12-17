@@ -210,7 +210,19 @@ an `X-CSRF-Token` header whose value is returned by `GET /auth/me`.
 | `updatePassword` | `POST /auth/password/reset` (token) and `POST /auth/password` (signed in) |
 | `updateIdentity` | `PATCH /auth/me` (name, locale, avatar) |
 
-Login is rate-limited per account and per address.
+Login is rate-limited per account and per address: 5 failures lock the
+account's login for 15 minutes, 20 failures lock the address (the same
+numbers throttle `forgot`), and a locked key answers 429 with `Retry-After`.
+
+Every unsafe request (`POST`, `PUT`, `PATCH`, `DELETE`), authenticated or not,
+is also checked for origin: when an `Origin` header is present it must be the
+request's own origin or listed in `ALLOWED_ORIGINS`, otherwise 403. A missing
+`Origin` is allowed. There is no CORS: the admin SPA is served from the same
+origin as the API (a dev proxy locally, a reverse proxy in production).
+
+Password reset mail goes through a `Mailer` interface. Real delivery is a later
+issue; until then `MAILER=none` (default) logs that mail is not configured and
+`MAILER=log` logs the reset link for development, and is refused in production.
 
 ### 5.6 Multi-tenancy
 
