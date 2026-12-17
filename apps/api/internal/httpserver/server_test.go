@@ -24,7 +24,7 @@ func TestGracefulShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	addr := ln.Addr().String()
-	srv := New(config.Config{HTTPAddr: addr}, discard(), db)
+	srv := New(config.Config{HTTPAddr: addr}, discard(), db, nil)
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
 

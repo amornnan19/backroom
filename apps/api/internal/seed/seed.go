@@ -8,7 +8,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/amornnan19/backroom/apps/api/internal/auth/password"
 )
+
+// DevPassword is the password of every seeded staff account. It is a
+// development value for the reserved .test addresses and is not a secret.
+const DevPassword = "backroom-dev-password"
 
 //go:embed seed.sql
 var script string
@@ -22,7 +28,9 @@ var Tables = []string{
 }
 
 // Run applies the seed in one transaction. It is repeatable: a second run
-// changes nothing.
+// changes nothing. After the SQL it gives every staff row that still has the
+// placeholder hash "!" a real hash of DevPassword (one hash per call, shared by those rows); rows that already have one
+// are left alone.
 func Run(ctx context.Context, pool *pgxpool.Pool) error {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
@@ -33,8 +41,37 @@ func Run(ctx context.Context, pool *pgxpool.Pool) error {
 	if _, err := tx.Exec(ctx, script, pgx.QueryExecModeSimpleProtocol); err != nil {
 		return fmt.Errorf("run seed: %w", err)
 	}
+	if err := setDevPasswords(ctx, tx); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit seed: %w", err)
+	}
+	return nil
+}
+
+func setDevPasswords(ctx context.Context, tx pgx.Tx) error {
+	rows, err := tx.Query(ctx, `select id from staff where password_hash = '!' order by id`)
+	if err != nil {
+		return fmt.Errorf("list staff without a password: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("list staff without a password: %w", err)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	// One hash (one salt) for every account of this call: the password is
+	// public, so sharing a salt costs nothing, and hashing six times is slow.
+	hash, err := password.Hash(ctx, DevPassword)
+	if err != nil {
+		return fmt.Errorf("hash development password: %w", err)
+	}
+	for _, id := range ids {
+		if _, err := tx.Exec(ctx, `update staff set password_hash = $2 where id = $1 and password_hash = '!'`, id, hash); err != nil {
+			return fmt.Errorf("set development password: %w", err)
+		}
 	}
 	return nil
 }

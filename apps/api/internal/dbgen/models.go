@@ -5,6 +5,7 @@
 package dbgen
 
 import (
+	"net/netip"
 	"time"
 
 	"github.com/google/uuid"
@@ -61,6 +62,13 @@ type DocumentCounter struct {
 	LastValue int32
 }
 
+type LoginThrottle struct {
+	Key             string
+	Failures        int32
+	WindowStartedAt time.Time
+	LockedUntil     pgtype.Timestamptz
+}
+
 type Order struct {
 	ID          uuid.UUID
 	CreatedAt   time.Time
@@ -83,6 +91,15 @@ type OrderLine struct {
 	Qty          int32
 	UnitPrice    int64
 	NameSnapshot string
+}
+
+type PasswordReset struct {
+	ID        uuid.UUID
+	StaffID   uuid.UUID
+	TokenHash []byte
+	CreatedAt time.Time
+	ExpiresAt time.Time
+	UsedAt    pgtype.Timestamptz
 }
 
 type Product struct {
@@ -140,6 +157,18 @@ type Role struct {
 	Version     int32
 	Name        string
 	Permissions []string
+}
+
+type Session struct {
+	ID         uuid.UUID
+	StaffID    uuid.UUID
+	TokenHash  []byte
+	CsrfToken  string
+	CreatedAt  time.Time
+	LastSeenAt time.Time
+	ExpiresAt  time.Time
+	Ip         *netip.Addr
+	UserAgent  pgtype.Text
 }
 
 type Staff struct {

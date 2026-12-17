@@ -57,3 +57,20 @@ repeat. The repository is public: no real credentials or personal data, and
 - A guard is not tested until removing it makes a test fail. Report each
   mutation as "mutation -> test that failed", restored afterwards.
 - A timing- or database-dependent test is run three times (`-count=3`).
+
+## Authentication and credentials
+
+- An authenticated route is built with `(*auth.Handler).Authenticated`; there
+  is no other way to load a session. It checks the CSRF token on unsafe
+  methods and refreshes the idle timer.
+- Anything that revokes sessions (reset, password change, deactivation) is
+  serialised against session creation: the session insert re-reads the staff
+  row `for share` and refuses unless the verified hash and `is_active` are
+  unchanged.
+- An endpoint that must answer the same for existing and unknown accounts does
+  the same synchronous work on both branches; whatever differs runs after the
+  response. Check it by comparing medians, not by reading the code.
+- Never hash a password (Argon2 costs about 25 ms and 19 MiB) before the
+  request has been throttled and its token or identity checked, and never
+  while holding a transaction or a pool connection.
+- Never log or return an email, password, token, cookie, hash or reset link.

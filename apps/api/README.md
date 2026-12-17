@@ -1,8 +1,9 @@
 # api
 
 Go API for the back office app. This is the skeleton: configuration, logging,
-a PostgreSQL pool, health endpoints, graceful shutdown and the database schema
-(migrations and sqlc). Auth and the `/api/v1` routes come in later issues.
+a PostgreSQL pool, health endpoints, graceful shutdown, the database schema
+(migrations and sqlc) and session authentication (`/api/v1/auth`). The
+resource routes come in later issues.
 
 See [docs/spec.md](../../docs/spec.md): section 3 (stack), section 4 (domain
 model and rules), section 5 (API conventions), section 9 (tests).
@@ -31,6 +32,11 @@ logged or returned.
 | `DATABASE_URL` | none | required, PostgreSQL connection string |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `SHUTDOWN_TIMEOUT` | `15s` | Go duration, greater than zero |
+| `COOKIE_SECURE` | `true` | `true` or `false`; `false` is refused when `APP_ENV=production` |
+| `TRUST_PROXY` | `false` | `true` or `false`; read the client address and scheme from `X-Forwarded-For` and `X-Forwarded-Proto` (see Authentication) |
+| `ALLOWED_ORIGINS` | empty | comma-separated origins (`https://admin.example.com`) accepted by the origin check besides the request's own |
+| `PUBLIC_URL` | `http://localhost:5173` | http(s) address of the admin SPA, used in reset links |
+| `MAILER` | `none` | `none` or `log`; `log` is refused when `APP_ENV=production` |
 
 ## Run and test
 
@@ -88,9 +94,15 @@ movements.
 host in `DATABASE_URL` is `127.0.0.1` or `localhost` (`SEED_FORCE=1` overrides
 the host check, never the production one). It never prints the URL.
 
-Seeded staff cannot log in: their `password_hash` is `!`, which matches no
-hashing scheme. The scheme is decided in issue #6, which replaces these. All
-emails use the reserved `.test` domain and phone numbers are fake.
+Every seeded staff account can log in with the development password
+`backroom-dev-password` (`seed.DevPassword`), for example
+`owner@backroom.test`. The SQL inserts the placeholder hash `!`; after it,
+`seed.Run` gives every staff row that still has `!` a real Argon2id hash of
+that password (one hash per call, so the accounts share a salt; the password is public) and leaves rows that already have a real
+hash alone, so the seed stays repeatable. `former@backroom.test` is inactive and
+cannot log in. The password is public and only for these `.test` accounts: never
+use it anywhere else. All emails use the reserved `.test` domain and phone
+numbers are fake.
 
 Tests can call `seed.Run(ctx, pool)` on a database from `testdb.New`.
 
@@ -113,12 +125,120 @@ timeout must be above 2 seconds, or a slow database makes the probe fail.
 Every response carries an `X-Request-Id` header. An incoming one is reused if
 it is 1 to 64 characters of `A-Z a-z 0-9 _ -`; otherwise a new id is made.
 
-Middleware, outermost first: request id, access log, panic recovery. The access
-log wraps the recovery, so a recovered panic is logged as a 500. If a handler
+Middleware, outermost first: request id, access log, panic recovery, origin
+check (see Authentication). The access log wraps the recovery, so a recovered
+panic is logged as a 500. If a handler
 panics after it has started the response, the connection is cut rather than
 appending an error body. A request that ended by aborting the connection is logged with `aborted=true`;
 other requests have no such attribute. The access log never records headers, query strings
 or bodies.
+
+## Authentication (`internal/auth`)
+
+Staff sign in with email and password. The session is a row in PostgreSQL,
+referenced by an opaque cookie, so it can be revoked. All endpoints are under
+`/api/v1/auth`, speak JSON and answer through `httpx.Handle`. Every response
+carries `Cache-Control: no-store`; a wrong method returns the JSON 405.
+
+| Endpoint | Behaviour |
+|---|---|
+| `POST /login` `{email, password}` | 200 `{"data": me}` and the cookie. Every identity failure (unknown email, wrong password, inactive staff, unusable stored hash) is the same 401 `invalid email or password`, after the same work: an unknown email is verified against a fixed dummy hash. Email is trimmed and lower-cased, at most 254 bytes. |
+| `POST /logout` | 204. Deletes the session and clears the cookie; works without a session. Needs the CSRF header only when a live session is presented. |
+| `GET /me` | 200 `{"data": {id, email, name, locale, csrf_token, branches: [{id, code, name, role}]}}`: active branches only, ordered by code. 401 without a live session. |
+| `PATCH /me` `{name?, locale?}` | 200 `{"data": me}`. `name` 1 to 100 characters after trimming, no control characters; `locale` is `th` or `en`. Any other key (`avatar`, `email`, ...) is 400: avatars wait for uploads. |
+| `GET /permissions` with `X-Branch-Id` | 200 `{"data": {branch_id, role, permissions: [...]}}`, sorted. Missing or malformed header is 422 on `X-Branch-Id`; a branch the member is not assigned to, or an inactive branch, is 403. |
+| `POST /password` `{current_password, new_password}` | 204. A wrong current password is 422 on `current_password` and counts as a failure for the account throttle. On success the member's other sessions and any open reset link are deleted; this session stays. |
+| `POST /password/forgot` `{email}` | Always 204, whether or not the account exists. The request is queued and answered at once; a worker (2 workers, queue of 64, 15 second budget per job) looks the account up, replaces its open reset link (valid one hour) and hands the link to the mailer, so timing does not reveal the account. Past 3 requests per email in 15 minutes the answer is still 204 and nothing is queued; a full queue also answers 204 and logs `password reset queue full`. |
+| `POST /password/reset` `{token, new_password}` | 204. An unknown, used or expired token is 422 on `token` (`is invalid or has expired`, one message for all three), answered after a plain indexed read and without hashing anything: only a live token reaches the Argon2 hash. Every request that passes the format checks counts against the address throttle (`reset:<address>`, 20 per 15 minutes, then 429 with `Retry-After`), checked before the lookup. On success the password is set, the token is used, every session of the member is deleted and the account throttle key is cleared, in one transaction. A weak new password is 422 on `new_password` and leaves the token usable. |
+
+`login` and `PATCH /me` return `me` without `csrf_token`; only `GET /me` returns it.
+Invitation acceptance (`register`) is issue #24.
+
+### Cookie and sessions
+
+- Cookie `__Host-backroom_session` (`backroom_session` when
+  `COOKIE_SECURE=false`, since the prefix needs Secure; only the configured name
+  is read, and clearing uses the same name and attributes): 32 random bytes in
+  base64url, `Path=/`, `HttpOnly`, `SameSite=Lax`, `Secure` unless
+  `COOKIE_SECURE=false`, `Max-Age` until the session expires, no `Domain`. Only the SHA-256 of the token is stored
+  (`sessions.token_hash`); the raw token is never stored or logged.
+  `sessions.csrf_token` is stored as text by design: it is only useful together
+  with the session cookie, which is stored hashed.
+- A session lasts 7 days from login and expires after 12 hours without use.
+  `last_seen_at` is written at most once a minute, and only by a request that
+  passed the CSRF check. An expired, idle or orphaned
+  session (or one of a deactivated member) is deleted when seen, and the response
+  clears the cookie. Every login creates a new session and deletes that member's
+  expired ones.
+- Passwords are Argon2id (`golang.org/x/crypto/argon2`, 19456 KiB, 2 passes, 1
+  lane, 16-byte salt, 32-byte key) in PHC form. Verification reads the parameters
+  from the stored string, refuses out-of-range ones without computing them, and
+  compares in constant time. At most `2 * GOMAXPROCS` Argon2 computations run at
+  once; a request waits for a slot with its own context and for at most 3
+  seconds: past that it fails with 503 `server busy` and `Retry-After: 5`.
+  Login (known or unknown email, so both fail identically), the dummy hash,
+  change-password and reset use the same wait. A hash made with other parameters is replaced after
+  a successful login. Policy: 10 to 128 characters, at most 512 bytes, not the
+  member's email.
+
+### CSRF and origin
+
+- Every unsafe method (`POST PUT PATCH DELETE`) on an authenticated route needs
+  `X-CSRF-Token` equal to the session's token (from `GET /me`), otherwise 403
+  `invalid csrf token`. Login, forgot and reset are unauthenticated and are
+  covered by the origin check and `SameSite=Lax`.
+- The origin check runs on every unsafe request, authenticated or not. A present
+  `Origin` must be the request's own `scheme://host` or listed in
+  `ALLOWED_ORIGINS`, otherwise 403 `cross-origin request refused`; `null` and
+  repeated headers are refused. A missing `Origin` is allowed (non-browser
+  clients). There is no CORS middleware: serve the admin SPA from the same origin
+  as the API.
+- The scheme comes from the TLS state. Only with `TRUST_PROXY=true` is
+  `X-Forwarded-Proto` believed (its last value), and the client address is the
+  last `X-Forwarded-For` entry instead of the connection's address. Set
+  `TRUST_PROXY=true` only behind exactly one proxy that appends to those headers:
+  behind two hops the last entry is the first proxy's address, so every client
+  shares one throttle key (and one lock).
+
+### Throttling
+
+A key counts attempts in a 15 minute window: `acct:<email>` locks at 5 failures,
+`ip:<address>` at 20, `forgot:<address>` (every forgot request) at 20. IPv6
+addresses are bucketed by /64, IPv4 stays per address. `forgot-acct:<email>`
+(every forgot request for that email, whether or not it exists) allows 3. A locked
+key answers 429 `too many attempts` with `Retry-After` (seconds) before any
+password is checked, and a lock lasts 15 minutes. The attempt is charged in one
+transaction before the password is checked, so parallel guesses cannot all pass
+the check; a success deletes the account key and gives the address key its
+attempt back, and with it the lock that attempt itself caused (it never clears
+the failures of that address). `reset:<address>` (every reset request that passes the format checks) allows 20,
+like the other address keys. Rows whose window and lock are over are deleted by
+a ticker in the handler every 5 minutes (started by `auth.New`, stopped by
+`Close`), at most 500 per run, skipping rows another attempt holds, best
+effort: an error is logged and the next run tries again. No request waits for it.
+
+Because an attempt is charged before the password is checked, five or more
+simultaneous logins for one account can briefly lock it, even when the password
+is right. A login whose client disconnects while it waits for a hashing slot
+keeps its charge, and so does one answered 503.
+
+Known trade-off: anyone who knows an account's email can keep its login locked
+for 15 minutes at a time by failing five times. This is accepted; the address
+limit and the short lock bound it.
+
+### Mail
+
+`internal/mailer` has one method, `SendPasswordReset(ctx, to, link)`. `none`
+(default) logs a warning that mail is not configured, without the link; `log`
+logs the link at info level for development only. A mailer error is logged and
+does not change the 204. Real delivery is a later issue. The link is
+`<PUBLIC_URL>/reset-password?token=<token>`.
+
+### Logging
+
+A successful login logs the staff id; a failed one logs only the request id and
+the address. Emails, passwords, tokens, cookies, hashes and reset links are never
+logged (the development `log` mailer's link is the one exception).
 
 ## Shutdown
 

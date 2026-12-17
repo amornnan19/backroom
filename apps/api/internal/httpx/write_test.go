@@ -340,3 +340,43 @@ func TestUpdateOutcome(t *testing.T) {
 		}
 	}
 }
+
+func TestTooManyRequestsRetryAfter(t *testing.T) {
+	cases := []struct {
+		after time.Duration
+		want  string
+	}{
+		{time.Second, "1"},
+		{1500 * time.Millisecond, "2"},
+		{15 * time.Minute, "900"},
+		{time.Millisecond, "1"},
+		{0, ""},
+	}
+	for _, c := range cases {
+		rec := httptest.NewRecorder()
+		Write(rec, TooManyRequests(c.after))
+		if rec.Code != 429 || rec.Header().Get("Retry-After") != c.want {
+			t.Errorf("after %v: %d, Retry-After %q, want 429 %q", c.after, rec.Code, rec.Header().Get("Retry-After"), c.want)
+		}
+		if got := rec.Body.String(); got != `{"statusCode":429,"message":"too many attempts"}`+"\n" {
+			t.Errorf("body %q", got)
+		}
+	}
+	// An ordinary error carries no Retry-After.
+	rec := httptest.NewRecorder()
+	Write(rec, NotFound())
+	if v := rec.Header().Get("Retry-After"); v != "" {
+		t.Errorf("404 has Retry-After %q", v)
+	}
+}
+
+func TestServiceUnavailableRetryAfter(t *testing.T) {
+	rec := httptest.NewRecorder()
+	Write(rec, ServiceUnavailable(5*time.Second))
+	if rec.Code != 503 || rec.Header().Get("Retry-After") != "5" {
+		t.Errorf("%d, Retry-After %q, want 503 \"5\"", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	if got := rec.Body.String(); got != `{"statusCode":503,"message":"server busy"}`+"\n" {
+		t.Errorf("body %q", got)
+	}
+}

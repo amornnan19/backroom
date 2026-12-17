@@ -147,6 +147,7 @@ func TestIDColumnsAreUUID(t *testing.T) {
 	}
 
 	// Composite keys may hold text, but only document_counters.kind and period.
+	// login_throttle is keyed by a text label ('acct:...', 'ip:...') by design.
 	pk := queryStrings(t, pool, `select tc.table_name || '.' || kcu.column_name
 		from information_schema.table_constraints tc
 		join information_schema.key_column_usage kcu
@@ -156,7 +157,7 @@ func TestIDColumnsAreUUID(t *testing.T) {
 		where tc.table_schema = 'public' and tc.constraint_type = 'PRIMARY KEY'
 		  and tc.table_name <> 'goose_db_version'
 		  and c.data_type in ('text', 'character', 'character varying')
-		  and tc.table_name || '.' || kcu.column_name not in ('document_counters.kind', 'document_counters.period')`)
+		  and tc.table_name || '.' || kcu.column_name not in ('document_counters.kind', 'document_counters.period', 'login_throttle.key')`)
 	if len(pk) != 0 {
 		t.Errorf("text primary key columns: %v", pk)
 	}
@@ -166,6 +167,8 @@ func TestStandardColumns(t *testing.T) {
 	pool := testdb.New(t)
 	exempt := map[string]bool{
 		"stock_movements": true, "audit_logs": true, "document_counters": true, "goose_db_version": true,
+		// Auth tables: rows are created and deleted, never edited in place.
+		"sessions": true, "password_resets": true, "login_throttle": true,
 	}
 	for _, table := range tables(t, pool) {
 		if exempt[table] {
@@ -610,6 +613,46 @@ func TestForeignKeysRestrict(t *testing.T) {
 	}
 	if n != 0 {
 		t.Errorf("%d order lines left after deleting the order", n)
+	}
+}
+
+func TestAuthTables(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	var staff uuid.UUID
+	if err := pool.QueryRow(ctx, `insert into staff (email, name, password_hash) values ('s@example.test', 'S', 'x') returning id`).Scan(&staff); err != nil {
+		t.Fatal(err)
+	}
+	insertSession := func(hash string) error {
+		_, err := pool.Exec(ctx, `insert into sessions (staff_id, token_hash, csrf_token, expires_at) values ($1, $2, 'c', now() + interval '1 day')`, staff, []byte(hash))
+		return err
+	}
+	if err := insertSession("hash-1"); err != nil {
+		t.Fatal(err)
+	}
+	expectCode(t, insertSession("hash-1"), uniqueViolation, "duplicate session token_hash")
+	mustExec(t, pool, `insert into password_resets (staff_id, token_hash, expires_at) values ($1, 'r1', now() + interval '1 hour')`, staff)
+	_, err := pool.Exec(ctx, `insert into password_resets (staff_id, token_hash, expires_at) values ($1, 'r1', now() + interval '1 hour')`, staff)
+	expectCode(t, err, uniqueViolation, "duplicate reset token_hash")
+	_, err = pool.Exec(ctx, `insert into sessions (staff_id, token_hash, csrf_token, expires_at) values ($1, 'x', 'c', now())`, uuid.New())
+	if got := pgCode(err); got != "23503" {
+		t.Errorf("session for an unknown staff member: SQLSTATE %q, want 23503", got)
+	}
+	_, err = pool.Exec(ctx, `insert into login_throttle (key, failures, window_started_at) values ('acct:x', -1, now())`)
+	expectCode(t, err, checkViolation, "negative failures")
+	mustExec(t, pool, `insert into login_throttle (key, failures, window_started_at) values ('acct:x', 0, now())`)
+	_, err = pool.Exec(ctx, `insert into login_throttle (key, failures, window_started_at) values ('acct:x', 0, now())`)
+	expectCode(t, err, uniqueViolation, "duplicate throttle key")
+
+	mustExec(t, pool, `delete from staff where id = $1`, staff)
+	for _, table := range []string{"sessions", "password_resets"} {
+		var n int
+		if err := pool.QueryRow(ctx, `select count(*) from `+table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Errorf("%d %s rows left after deleting the staff member", n, table)
+		}
 	}
 }
 
