@@ -73,6 +73,27 @@ afterwards. Without `TEST_DATABASE_URL` they skip, so `make test` needs no
 database. `REQUIRE_DB=1` turns the skip into a failure. `make test-db` sets
 both from `DATABASE_URL` and runs everything with `-count=1`.
 
+## Seed data
+
+`make seed` loads development data: 2 branches (`BKK`, `CNX`), 3 roles, 6
+staff, a 3-level category tree, 6 products with 12 variants, suppliers,
+customers, purchase orders and orders in every status, a stock ledger, the
+stock levels derived from it, and a few audit log rows. The data is one SQL
+file, `internal/seed/seed.sql`, run in one transaction. It is repeatable: every
+row has a fixed id and an `on conflict do nothing` insert, so a second run
+changes nothing. Stock levels are never typed by hand; they are summed from the
+movements.
+
+`cmd/seed` refuses to run when `APP_ENV=production`, and refuses unless the
+host in `DATABASE_URL` is `127.0.0.1` or `localhost` (`SEED_FORCE=1` overrides
+the host check, never the production one). It never prints the URL.
+
+Seeded staff cannot log in: their `password_hash` is `!`, which matches no
+hashing scheme. The scheme is decided in issue #6, which replaces these. All
+emails use the reserved `.test` domain and phone numbers are fake.
+
+Tests can call `seed.Run(ctx, pool)` on a database from `testdb.New`.
+
 ## Health endpoints
 
 | Endpoint | Meaning | Response |
