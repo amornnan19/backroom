@@ -1,0 +1,156 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func testEnv(addr string, extra map[string]string) func(string) string {
+	m := map[string]string{
+		"DATABASE_URL": "postgres://u:p@127.0.0.1:1/x",
+		"HTTP_ADDR":    addr,
+	}
+	for k, v := range extra {
+		m[k] = v
+	}
+	return func(k string) string { return m[k] }
+}
+
+type running struct {
+	addr   string
+	cancel context.CancelFunc
+	done   chan error
+	stderr *bytes.Buffer
+}
+
+// start runs the server and waits until its listener is bound.
+func start(t *testing.T, addr string, extra map[string]string, wrap func(http.Handler) http.Handler) *running {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	r := &running{cancel: cancel, done: make(chan error, 1), stderr: &bytes.Buffer{}}
+	ready := make(chan string, 1)
+	go func() {
+		r.done <- runWith(ctx, testEnv(addr, extra), r.stderr, hooks{
+			ready: func(a string) { ready <- a },
+			wrap:  wrap,
+		})
+	}()
+	select {
+	case r.addr = <-ready:
+	case err := <-r.done:
+		t.Fatalf("run exited before listening: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("server did not start")
+	}
+	return r
+}
+
+func TestRunMissingDatabaseURL(t *testing.T) {
+	err := run(context.Background(), func(string) string { return "" }, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "DATABASE_URL") {
+		t.Fatalf("expected DATABASE_URL error, got %v", err)
+	}
+}
+
+func TestRunServesAndStopsWhenContextCancelled(t *testing.T) {
+	r := start(t, "127.0.0.1:0", nil, nil)
+
+	res, err := http.Get("http://" + r.addr + "/healthz")
+	if err != nil {
+		t.Fatalf("GET /healthz: %v", err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || !strings.Contains(string(b), `"database":"down"`) {
+		t.Fatalf("healthz: %d %s", res.StatusCode, b)
+	}
+
+	r.cancel()
+	select {
+	case err := <-r.done:
+		if err != nil {
+			t.Fatalf("run: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run did not return after cancel")
+	}
+}
+
+func TestRunBindFailure(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var stderr bytes.Buffer
+	err = run(context.Background(), testEnv(ln.Addr().String(), nil), &stderr)
+	if err == nil || !strings.Contains(err.Error(), "listen") {
+		t.Fatalf("expected a listen error, got %v", err)
+	}
+	if strings.Contains(stderr.String(), "listening") {
+		t.Fatalf("logged listening although bind failed: %s", stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "fatal") {
+		t.Fatalf("error was not reported through the logger: %s", stderr.String())
+	}
+}
+
+func TestShutdownTimeoutForcesClose(t *testing.T) {
+	entered := make(chan struct{})
+	var once atomic.Bool
+	handlerCtxDone := make(chan struct{})
+	block := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/block" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if once.CompareAndSwap(false, true) {
+				close(entered)
+			}
+			<-r.Context().Done()
+			close(handlerCtxDone)
+		})
+	}
+	r := start(t, "127.0.0.1:0", map[string]string{"SHUTDOWN_TIMEOUT": "100ms"}, block)
+
+	go func() {
+		res, err := http.Get("http://" + r.addr + "/block")
+		if err == nil {
+			res.Body.Close()
+		}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("request never reached the handler")
+	}
+
+	start := time.Now()
+	r.cancel()
+	select {
+	case err := <-r.done:
+		if err == nil {
+			t.Fatal("run returned nil although shutdown timed out")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("run did not return in time after shutdown timeout")
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("run took %s", d)
+	}
+	select {
+	case <-handlerCtxDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("in-flight handler context was not cancelled")
+	}
+}
