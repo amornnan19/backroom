@@ -153,6 +153,7 @@ func median(d []time.Duration) time.Duration {
 // prepared when the handler is built. Hashing takes tens of milliseconds, a
 // skipped hash takes about one. It is serial: timings need a quiet machine.
 func TestUnknownEmailCostsAsMuchAsAWrongPassword(t *testing.T) {
+	timingTest(t)
 	e := newSerialEnv(t)
 	owners := []string{ownerEmail, cashierEmail, managerEmail, "manager.bkk@backroom.test", "cashier.cnx@backroom.test"}
 	var known, unknown []time.Duration

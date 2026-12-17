@@ -117,6 +117,7 @@ func TestForgotRepliesBeforeTheAccountIsLookedAt(t *testing.T) {
 }
 
 func TestForgotTimingDoesNotRevealTheAccount(t *testing.T) {
+	timingTest(t)
 	e := newSerialEnv(t, trustProxy)
 	const n = 17
 	for i := range n {
