@@ -30,8 +30,13 @@ make run      # run the API on 127.0.0.1:8080
 Then `curl 127.0.0.1:8080/readyz` returns `{"status":"ready"}`.
 
 `make help` lists every target. `make test` and `make check` need no database.
-`make db-reset` deletes the local database volume. `make migrate` and
-`make seed` exist but report that their data arrives with issues #4 and #5.
+`make db-reset` deletes the local database volume. `make migrate` applies the
+schema and `make seed` loads development data (seeded staff cannot log in yet).
+
+`make` reads `.env`, and a value there wins over the same variable exported in
+the shell. To override one for a single run, pass it as an argument:
+`make seed APP_ENV=production` (which the seed refuses), not
+`APP_ENV=production make seed`.
 
 The database credentials in `compose.yaml` and `.env.example` are for the
 local container only. Real configuration goes in `.env`, which git ignores.

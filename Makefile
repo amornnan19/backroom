@@ -48,7 +48,8 @@ generate-check: ## Fail when the committed sqlc code is out of date
 	cd apps/api && sqlc diff
 
 seed: ## Load development data
-	@echo "seed data does not exist yet (issue #5)"; exit 1
+	@test -n "$$DATABASE_URL" || { echo "DATABASE_URL is not set: run 'make env'"; exit 1; }
+	cd apps/api && go run ./cmd/seed
 
 run: ## Run the API
 	@test -n "$$DATABASE_URL" || { echo "DATABASE_URL is not set: run 'make env'"; exit 1; }
