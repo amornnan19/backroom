@@ -1,0 +1,958 @@
+openapi: 3.0.3
+info:
+  title: Backroom API
+  version: 0.1.0
+  description: |
+    The back office API. This document describes what the server serves today:
+    the health endpoints and `/api/v1/auth`. It is checked against the code by
+    the tests in `internal/contract`; a route and its documentation land in the
+    same change.
+
+    JSON only. Every response carries `X-Request-Id`. Responses of the
+    `/api/v1/auth` routes also carry `Cache-Control: no-store`, except the 403
+    for a cross-origin request (answered before routing) and the 404 for an
+    unknown path.
+
+    ## Errors
+
+    Every error response has one shape, `Error`, matching Refine's `HttpError`:
+    `{"statusCode": 422, "message": "Validation failed", "errors": {"sku": ["SKU already exists"]}}`.
+    `errors` appears only for field errors. A path that is not served answers
+    404 in the same shape (`NotFound`). Any request can also answer 500
+    `internal server error` with that shape; it is not repeated on every
+    operation. A request the client abandons is logged as 499 and never seen by
+    a client, so it is not documented.
+
+    `HEAD` is accepted on `/healthz` and `/readyz` and answers like `GET`
+    without a body; it is not listed as an operation.
+
+    ## Cross-origin and CSRF
+
+    Every unsafe request (`POST`, `PUT`, `PATCH`, `DELETE`) is checked for
+    origin before anything else, on any path: an `Origin` header that is not the
+    request's own origin or one the server allows is a 403 `cross-origin request
+    refused`. A missing `Origin` is allowed. An authenticated unsafe request
+    also needs the `X-CSRF-Token` header (`CsrfToken`), whose value is
+    `csrf_token` from `GET /api/v1/auth/me`; otherwise 403 `invalid csrf token`.
+    There is no CORS.
+
+    ## Conventions for resource endpoints
+
+    No resource route exists yet; the issue that adds each resource adds its
+    paths and reuses the components defined here. The conventions, from
+    `docs/spec.md` section 5:
+
+    | Call | Request | Response |
+    |---|---|---|
+    | list | `GET /{resource}?page&per_page&sort&filters` | `ListEnvelope`: `{data, total}` |
+    | cursor list | `GET /{resource}?cursor&per_page&filters` | `CursorListEnvelope`: `{data, next_cursor}` (`null` on the last page) |
+    | get many | `GET /{resource}?ids=<uuid>,<uuid>` (1 to 100) | `ManyEnvelope`: `{data}` |
+    | get one | `GET /{resource}/{id}` | `ItemEnvelope`: `{data}` |
+    | create | `POST /{resource}` | `ItemEnvelope`, 201 |
+    | update | `PATCH /{resource}/{id}` | `ItemEnvelope` |
+    | delete | `DELETE /{resource}/{id}` | `ItemEnvelope` |
+    | create many | `POST /{resource}/bulk` with `{"items": [...]}` | `ManyEnvelope` |
+    | update many | `PATCH /{resource}/bulk` with `{"ids": [...], "variables": {...}}` | `ManyEnvelope` |
+    | delete many | `DELETE /{resource}/bulk` with `{"ids": [...]}` | `ManyEnvelope` |
+
+    Bulk calls are all-or-nothing: one transaction, at most 500 items. List
+    parameters are the components `Page`, `PerPage`, `Sort`, `Filters`, `Cursor`
+    and `Ids`; a list takes either `page` mode, `cursor` mode or `ids` mode, and
+    every parameter error is a 422 keyed by the parameter. Tenant-scoped
+    resources read the active branch from the `X-Branch-Id` header
+    (`BranchId`). A record that does not exist, or belongs to another branch,
+    is a 404. A stale `version` or an illegal status change is a 409.
+servers:
+  - url: /
+tags:
+  - name: Health
+    description: Liveness and readiness probes.
+  - name: Auth
+    description: Staff sign-in, the session cookie, profile and password.
+paths:
+  /healthz:
+    get:
+      operationId: getHealthz
+      summary: Liveness probe
+      description: |
+        Always 200 while the process serves. `database` says whether the
+        database answered a ping within 2 seconds.
+      tags: [Health]
+      responses:
+        '200':
+          description: The process is serving.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+  /readyz:
+    get:
+      operationId: getReadyz
+      summary: Readiness probe
+      description: 200 when the database answers a ping, 503 when it does not.
+      tags: [Health]
+      responses:
+        '200':
+          description: The database answers.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Ready'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      summary: Sign in with email and password
+      description: |
+        Every identity failure (unknown email, wrong password, inactive staff,
+        unusable stored hash) is the same 401 `invalid email or password`. The
+        email is trimmed and lower-cased, at most 254 bytes. Five failures lock
+        the account's login for 15 minutes and 20 lock the address: a locked key
+        is 429 with `Retry-After`. 503 `server busy` (with `Retry-After`) when no
+        password-hashing slot became free in time. The response sets the session
+        cookie; `me` has no `csrf_token`, call `GET /api/v1/auth/me` for it.
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Signed in.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+            Set-Cookie:
+              $ref: '#/components/headers/SetCookie'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/InvalidCredentials'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      summary: Sign out
+      description: |
+        Deletes the session and clears the cookie. Works without a session;
+        `X-CSRF-Token` is needed only when a live session is presented.
+      tags: [Auth]
+      security:
+        - {}
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '204':
+          description: Signed out; the session cookie is cleared.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+            Set-Cookie:
+              $ref: '#/components/headers/SetCookie'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+  /api/v1/auth/me:
+    get:
+      operationId: getMe
+      summary: The signed-in staff member
+      description: |
+        Active branches only, ordered by code. The only response that carries
+        `csrf_token`.
+      tags: [Auth]
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The signed-in staff member, with the CSRF token.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data]
+                properties:
+                  data:
+                    allOf:
+                      - $ref: '#/components/schemas/Me'
+                      - required: [csrf_token]
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+    patch:
+      operationId: updateMe
+      summary: Update the signed-in staff member's profile
+      description: |
+        `name` is 1 to 100 characters after trimming, without control
+        characters; `locale` is `th` or `en`. Any other key (`avatar`, `email`,
+        ...) is 400: avatars wait for uploads.
+      tags: [Auth]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateMeRequest'
+      responses:
+        '200':
+          description: The updated profile, without `csrf_token`.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+  /api/v1/auth/permissions:
+    get:
+      operationId: getPermissions
+      summary: Role and permissions in a branch
+      description: |
+        The branch comes from the `X-Branch-Id` header. A missing or malformed
+        header is 422 on `X-Branch-Id`; a branch the staff member is not
+        assigned to, or an inactive branch, is 403. Permissions are sorted.
+      tags: [Auth]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/BranchId'
+      responses:
+        '200':
+          description: The role and permissions in that branch.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/Permissions'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '422':
+          $ref: '#/components/responses/Validation'
+  /api/v1/auth/password:
+    post:
+      operationId: changePassword
+      summary: Change the signed-in staff member's password
+      description: |
+        A wrong current password is 422 on `current_password` and counts as a
+        failure for the account throttle (429 with `Retry-After` once it is
+        locked). On success the member's other sessions and any open reset link
+        are deleted; this session stays. 503 `server busy` (with `Retry-After`)
+        when no password-hashing slot became free in time. Policy: 10 to 128
+        characters, at most 512 bytes, not the member's email.
+      tags: [Auth]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '204':
+          description: The password was changed.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/auth/password/forgot:
+    post:
+      operationId: forgotPassword
+      summary: Ask for a password reset link
+      description: |
+        Always 204, whether or not the account exists: the request is queued and
+        answered at once, and a worker sends the link, so timing does not reveal
+        the account. Past 3 requests per email in 15 minutes the answer is still
+        204 and nothing is queued. Only the address limit (20 requests in 15
+        minutes) answers 429 with `Retry-After`.
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForgotPasswordRequest'
+      responses:
+        '204':
+          description: Accepted.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/v1/auth/password/reset:
+    post:
+      operationId: resetPassword
+      summary: Set a new password with a reset token
+      description: |
+        An unknown, used or expired token is 422 on `token` (one message for
+        all three). A weak new password is 422 on `new_password` and leaves the
+        token usable. Every request that passes the format checks counts against
+        the address throttle (20 per 15 minutes, then 429 with `Retry-After`).
+        On success the password is set, the token is used and every session of
+        the member is deleted. 503 `server busy` (with `Retry-After`) when no
+        password-hashing slot became free in time.
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetPasswordRequest'
+      responses:
+        '204':
+          description: The password was set.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-backroom_session
+      description: |
+        The opaque session cookie set by `login`: `HttpOnly`, `SameSite=Lax`,
+        `Path=/`, `Secure`. The name is `__Host-backroom_session`; when the
+        server runs without `Secure` (development, `COOKIE_SECURE=false`) it is
+        `backroom_session`. A session lasts 7 days from login and expires after
+        12 hours without use.
+  headers:
+    RequestId:
+      description: The request id, reused from the request when it was valid.
+      required: true
+      schema:
+        type: string
+    CacheControlNoStore:
+      description: Always `no-store`; these responses carry session state.
+      required: true
+      schema:
+        type: string
+        enum: [no-store]
+    SetCookie:
+      description: Sets or clears the session cookie (see `sessionCookie`).
+      required: true
+      schema:
+        type: string
+    RetryAfter:
+      description: Seconds to wait before trying again.
+      required: true
+      schema:
+        type: integer
+        minimum: 1
+    Allow:
+      description: The methods the path accepts.
+      required: true
+      schema:
+        type: string
+  parameters:
+    Page:
+      name: page
+      in: query
+      description: |
+        Page number, from 1 (default 1), page mode only. `(page - 1) * per_page`
+        above 100000 is a 422: page deeper through filters or the cursor.
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PerPage:
+      name: per_page
+      in: query
+      description: Rows per page, 1 to 100 (default 20). `0` is not allowed.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    Sort:
+      name: sort
+      in: query
+      description: |
+        Page mode only. Comma-separated fields, `-` prefix for descending, for
+        example `-created_at,name`. At most 3 keys, each sortable for the
+        resource, no repeats. The id is always the last key, so pages never
+        overlap.
+      schema:
+        type: string
+    Filters:
+      name: filters
+      in: query
+      description: |
+        The JSON of Refine's `CrudFilters` array, URL-encoded. At most 8192
+        bytes, groups nested at most 3 deep, at most 20 conditions, string
+        values at most 200 characters, `in`/`nin` lists of 1 to 100 items, no
+        empty group, no keys other than `field`, `operator` and `value`. The top
+        level is AND. Each resource declares which fields and operators it
+        accepts; anything else is a 422 on `filters`.
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/CrudFilter'
+    Cursor:
+      name: cursor
+      in: query
+      description: |
+        Cursor mode (infinite scroll), only on resources that allow it. Opaque,
+        at most 128 characters; empty or absent for the first page. Cursor mode
+        takes `per_page` and `filters`, not `sort` or `page`, and has no total.
+      schema:
+        type: string
+        maxLength: 128
+    Ids:
+      name: ids
+      in: query
+      description: |
+        Many mode (`getMany`): 1 to 100 comma-separated uuids, duplicates
+        removed; no other list parameter. Rows come back ordered by id.
+      style: form
+      explode: false
+      schema:
+        type: array
+        minItems: 1
+        maxItems: 100
+        items:
+          type: string
+          format: uuid
+    CsrfToken:
+      name: X-CSRF-Token
+      in: header
+      description: |
+        The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+        Required on an authenticated unsafe request; otherwise 403 `invalid
+        csrf token`. On `logout` it is needed only when a live session is
+        presented.
+      schema:
+        type: string
+    BranchId:
+      name: X-Branch-Id
+      in: header
+      required: true
+      description: |
+        The active branch (uuid, the 36-character form). A branch the staff
+        member does not belong to, or an inactive one, is 403; a missing or
+        malformed header is 422 on `X-Branch-Id`.
+      schema:
+        type: string
+        format: uuid
+  responses:
+    BadRequest:
+      description: |
+        The body is not valid JSON, is empty or `null`, has trailing data, an
+        unknown field or a field of the wrong type.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: |
+        No live session. A cookie that is not a live session is also cleared
+        (`Set-Cookie`).
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Set-Cookie:
+          description: Present only when the request carried a cookie that is not a live session.
+          required: false
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InvalidCredentials:
+      description: |
+        The one answer to every failed sign-in: `invalid email or password`.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: |
+        Authenticated but not allowed: an invalid CSRF token, a cross-origin
+        unsafe request, or a branch the staff member does not belong to.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: |
+        The path is not served, or the record does not exist or belongs to
+        another branch.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    MethodNotAllowed:
+      description: The path does not accept that method.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Allow:
+          $ref: '#/components/headers/Allow'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    PayloadTooLarge:
+      description: The body is larger than 1 MiB.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    UnsupportedMediaType:
+      description: The `Content-Type` is not `application/json`.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: |
+        A stale `version`, an illegal status change, a duplicate or a record in
+        use. Not returned by any route yet.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Validation:
+      description: Validation failed; `errors` names the fields.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    TooManyRequests:
+      description: Too many attempts; wait `Retry-After` seconds.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ServiceUnavailable:
+      description: |
+        `/readyz`: the database does not answer. Elsewhere: no password-hashing
+        slot became free in time (`server busy`); try again after `Retry-After`
+        seconds.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+        Retry-After:
+          description: Seconds to wait before trying again. Absent on `/readyz`.
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [statusCode, message]
+      properties:
+        statusCode:
+          type: integer
+          minimum: 400
+          maximum: 599
+        message:
+          type: string
+        errors:
+          type: object
+          description: Field name to its messages. Only on 422.
+          additionalProperties:
+            type: array
+            items:
+              type: string
+    CrudFilter:
+      description: 'One filter, either a field condition or an and/or group.'
+      oneOf:
+        - $ref: '#/components/schemas/LogicalFilter'
+        - $ref: '#/components/schemas/ConditionalFilter'
+    LogicalFilter:
+      description: A condition on one field. The value depends on the operator.
+      type: object
+      additionalProperties: false
+      required: [field, operator]
+      properties:
+        field:
+          type: string
+        operator:
+          type: string
+          enum:
+            - eq
+            - ne
+            - eqs
+            - nes
+            - lt
+            - gt
+            - lte
+            - gte
+            - in
+            - nin
+            - contains
+            - ncontains
+            - containss
+            - ncontainss
+            - startswith
+            - nstartswith
+            - startswiths
+            - nstartswiths
+            - endswith
+            - nendswith
+            - endswiths
+            - nendswiths
+            - between
+            - nbetween
+            - 'null'
+            - nnull
+        value:
+          description: |
+            A string, number or boolean; an array for `in`, `nin`, `between`
+            and `nbetween`; ignored by `null` and `nnull`.
+          nullable: true
+    ConditionalFilter:
+      description: An `or` or `and` group of filters, nested at most 3 deep.
+      type: object
+      additionalProperties: false
+      required: [operator, value]
+      properties:
+        operator:
+          type: string
+          enum: [or, and]
+        value:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/CrudFilter'
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status, database]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        database:
+          type: string
+          enum: ['up', 'down']
+    Ready:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ready]
+    MeBranch:
+      type: object
+      additionalProperties: false
+      required: [id, code, name, role]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        name:
+          type: string
+        role:
+          type: string
+    Me:
+      type: object
+      additionalProperties: false
+      required: [id, email, name, locale, branches]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        name:
+          type: string
+        locale:
+          type: string
+          enum: [th, en]
+        csrf_token:
+          type: string
+          description: Present only on `GET /api/v1/auth/me`.
+        branches:
+          type: array
+          items:
+            $ref: '#/components/schemas/MeBranch'
+    MeResponse:
+      description: '`me` without `csrf_token`.'
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Me'
+    Permissions:
+      type: object
+      additionalProperties: false
+      required: [branch_id, role, permissions]
+      properties:
+        branch_id:
+          type: string
+          format: uuid
+        role:
+          type: string
+        permissions:
+          type: array
+          description: Strings `resource:action`, sorted.
+          items:
+            type: string
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          description: Trimmed and lower-cased; required, at most 254 bytes.
+        password:
+          type: string
+          description: Required.
+    UpdateMeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          description: 1 to 100 characters after trimming, no control characters.
+        locale:
+          type: string
+          enum: [th, en]
+    ChangePasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          type: string
+        new_password:
+          type: string
+          description: 10 to 128 characters, at most 512 bytes, not the member's email.
+    ForgotPasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [email]
+      properties:
+        email:
+          type: string
+          description: Trimmed and lower-cased; required, at most 254 bytes.
+    ResetPasswordRequest:
+      type: object
+      additionalProperties: false
+      required: [token, new_password]
+      properties:
+        token:
+          type: string
+          description: The token from the reset link.
+        new_password:
+          type: string
+          description: 10 to 128 characters, at most 512 bytes, not the member's email.
+    ListEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data, total]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        total:
+          type: integer
+          minimum: 0
+    CursorListEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        next_cursor:
+          type: string
+          nullable: true
+          description: Pass it as `cursor` for the next page; `null` on the last page.
+    ManyEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    ItemEnvelope:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: object
+          additionalProperties: true

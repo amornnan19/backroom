@@ -50,3 +50,5 @@ jobs:
         run: make migrate
       - name: Tests against PostgreSQL
         run: make test-db
+      - name: Response-time comparisons, alone and serially
+        run: make test-timing

@@ -46,6 +46,10 @@ repeat. The repository is public: no real credentials or personal data, and
   `Resource` is filterable and sortable, so a field the caller may not see
   (`cost_price` without `products:view_cost`) must be absent from the
   `Resource` passed to `Parse`.
+- Routes are registered through `httpx.Router`, and a route and its entry in
+  `apps/api/openapi.yaml` land in the same change: the contract tests fail on
+  an undocumented route, field or status, and on a documented response that no
+  test exercises.
 - Any `http.ResponseWriter` wrapper implements `Unwrap()`, and if it tracks
   whether the response has started, `FlushError()` and `Flush()` too
   (`http.ResponseController` calls `FlushError` before unwrapping).
@@ -57,6 +61,9 @@ repeat. The repository is public: no real credentials or personal data, and
 - A guard is not tested until removing it makes a test fail. Report each
   mutation as "mutation -> test that failed", restored afterwards.
 - A timing- or database-dependent test is run three times (`-count=3`).
+- A test that compares response times calls `timingTest(t)`: it is skipped in
+  the ordinary run and executed alone by `make test-timing`, because packages
+  running in parallel make such a comparison flaky.
 
 ## Authentication and credentials
 

@@ -9,7 +9,7 @@ MIGRATIONS_DIR ?= apps/api/migrations
 GOOSE := go run github.com/pressly/goose/v3/cmd/goose@v3.30.2
 
 .DEFAULT_GOAL := help
-.PHONY: help env db-up db-down db-reset db-psql migrate migrate-down generate generate-check seed run test test-db check
+.PHONY: help env db-up db-down db-reset db-psql migrate migrate-down generate generate-check seed run test test-db check test-timing
 
 help: ## List the targets
 	@awk 'BEGIN { FS = ":.*## " } /^[a-z-]+:.*## / { printf "  %-14s %s\n", $$1, $$2 }' $(firstword $(MAKEFILE_LIST))
@@ -61,6 +61,10 @@ test: ## Run the API tests
 test-db: ## Run the API tests including the database tests (needs make db-up)
 	@test -n "$$DATABASE_URL" || { echo "DATABASE_URL is not set: run 'make env'"; exit 1; }
 	cd apps/api && TEST_DATABASE_URL="$$DATABASE_URL" REQUIRE_DB=1 go test -race -count=1 ./...
+
+test-timing: ## Run the response-time comparisons alone and serially (needs make db-up)
+	@test -n "$$DATABASE_URL" || { echo "DATABASE_URL is not set: run 'make env'"; exit 1; }
+	cd apps/api && RUN_TIMING_TESTS=1 TEST_DATABASE_URL="$$DATABASE_URL" REQUIRE_DB=1 go test -p 1 -count=1 -v -run '^(TestForgotTimingDoesNotRevealTheAccount|TestUnknownEmailCostsAsMuchAsAWrongPassword)$$' ./internal/auth/ | tee /dev/stderr | grep -c "^--- PASS" | grep -qx 2
 
 check: ## Format check, vet and tests for the API
 	@cd apps/api && unformatted=$$(gofmt -l .) && { test -z "$$unformatted" || { echo "not gofmt-ed:"; echo "$$unformatted"; exit 1; }; }
