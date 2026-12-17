@@ -62,7 +62,10 @@ Refine SPA (React, Vite)  --HTTPS, cookie session-->  Go admin API  -->  Postgre
 ## 4. Domain model
 
 All tables: `id`, `created_at`, `updated_at`, `version` (integer, starts at 1,
-incremented on every update). Money is integer satang.
+incremented on every update by the API's own `UPDATE`, not by a trigger).
+Exceptions: the append-only ledgers `stock_movements` and `audit_logs` carry
+only `id` and `created_at`, and `document_counters` has a composite key.
+Money is integer satang.
 
 Ids: every primary key and foreign key is a UUIDv7 stored in a column of type
 `uuid` (never `text`). The Go API generates the id before insert, so it is
@@ -80,14 +83,15 @@ and `purchase_orders` also carry a human-readable number (below).
 | `products` | sku (unique), name, category_id, status (draft, active, archived), price, cost_price, image_upload_id | Global across branches |
 | `product_variants` | product_id, sku (unique), name, price_delta | Edited inside the product form |
 | `suppliers` | name, phone, email | |
-| `stock_levels` | branch_id, variant_id, on_hand, reserved | Cached balance; `CHECK (on_hand >= 0)` |
-| `stock_movements` | branch_id, variant_id, delta, reason (purchase, sale, adjustment, transfer), ref_type, ref_id, staff_id | Append-only ledger |
+| `stock_levels` | branch_id, variant_id, on_hand, reserved | Cached balance; `CHECK (on_hand >= 0)` and `CHECK (reserved <= on_hand)` |
+| `stock_movements` | branch_id, variant_id, delta, reason (purchase, sale, return, adjustment, transfer), order_id, purchase_order_id, staff_id, note | Append-only ledger (a database trigger rejects update and delete). `purchase` rows carry `purchase_order_id`, `sale` and `return` rows carry `order_id`, `adjustment` and `transfer` carry neither. Sign: `purchase` and `return` positive, `sale` negative, `adjustment` and `transfer` either. A cancel or refund writes `return` rows |
 | `purchase_orders` | po_number (unique), branch_id, supplier_id, status (draft, ordered, received, cancelled), total | `po_number` like `PO-BKK-2612-00042` |
-| `purchase_order_lines` | purchase_order_id, variant_id, qty, unit_cost | |
+| `purchase_order_lines` | purchase_order_id, variant_id, qty, unit_cost | One line per variant per order |
 | `customers` | name, phone, email | Read-mostly from admin |
-| `orders` | order_number (unique), branch_id, customer_id, status (pending, paid, packed, shipped, completed, cancelled, refunded), total | `order_number` like `BKK-2612-00042`: branch code, year-month, per-branch monthly counter allocated under a row lock |
-| `order_lines` | order_id, variant_id, qty, unit_price, name_snapshot | Price and name are snapshots |
+| `orders` | order_number (unique), branch_id, customer_id (optional), status (pending, paid, packed, shipped, completed, cancelled, refunded), total | `order_number` like `BKK-2612-00042`: branch code, year-month, per-branch monthly counter allocated under a row lock |
+| `order_lines` | order_id, variant_id, qty, unit_price, name_snapshot | Price and name are snapshots; one line per variant per order |
 | `uploads` | path, mime, size, staff_id | |
+| `document_counters` | branch_id, kind (order, purchase_order), period (YYMM), last_value | The row the API locks to allocate `order_number` and `po_number` |
 | `audit_logs` | staff_id, branch_id, resource, action, record_id, data, previous_data, name | Written by the API only |
 
 ### Rules the API owns
@@ -103,6 +107,17 @@ and `purchase_orders` also carry a human-readable number (below).
    Receiving twice returns 409.
 5. Cancelling or refunding an order returns stock exactly once.
 6. An update whose `version` does not match the stored row returns 409.
+7. Document numbers are allocated with a single upsert on `document_counters`
+   (`insert ... on conflict (branch_id, kind, period) do update set last_value =
+   document_counters.last_value + 1 returning last_value`), never
+   select-then-insert.
+8. Lock order, project-wide: the document counter first, then stock levels in
+   ascending `variant_id`. A missing stock level row is created with
+   `insert ... on conflict do nothing` before locking.
+9. An order or purchase order that has stock movements cannot be deleted; the
+   database refuses.
+10. In production the application's database role must not own the tables and
+    must not hold `TRUNCATE`, because the append-only triggers cover neither.
 
 ## 5. API conventions
 

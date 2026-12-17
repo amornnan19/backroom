@@ -9,10 +9,10 @@ MIGRATIONS_DIR ?= apps/api/migrations
 GOOSE := go run github.com/pressly/goose/v3/cmd/goose@v3.30.2
 
 .DEFAULT_GOAL := help
-.PHONY: help env db-up db-down db-reset db-psql migrate seed run test check
+.PHONY: help env db-up db-down db-reset db-psql migrate migrate-down generate generate-check seed run test test-db check
 
 help: ## List the targets
-	@awk 'BEGIN { FS = ":.*## " } /^[a-z-]+:.*## / { printf "  %-10s %s\n", $$1, $$2 }' $(firstword $(MAKEFILE_LIST))
+	@awk 'BEGIN { FS = ":.*## " } /^[a-z-]+:.*## / { printf "  %-14s %s\n", $$1, $$2 }' $(firstword $(MAKEFILE_LIST))
 
 env: ## Create .env from .env.example if it does not exist
 	@if [ -f .env ]; then echo ".env already exists"; else cp .env.example .env && echo "created .env"; fi
@@ -35,6 +35,18 @@ migrate: ## Apply database migrations
 	@test -d $(MIGRATIONS_DIR) || { echo "no migrations directory at $(MIGRATIONS_DIR) yet (issue #4)"; exit 1; }
 	@GOOSE_DRIVER=postgres GOOSE_DBSTRING="$$DATABASE_URL" $(GOOSE) -dir $(MIGRATIONS_DIR) up
 
+migrate-down: ## Roll back the latest database migration (local database only, or FORCE=1)
+	@test -n "$$DATABASE_URL" || { echo "DATABASE_URL is not set: run 'make env'"; exit 1; }
+	@host=$$(printf '%s' "$$DATABASE_URL" | sed -E 's,^[a-z]+://([^@/]*@)?(\[[^]]*\]|[^:/?]*).*,\2,'); \
+	  case "$$host" in 127.0.0.1|localhost) ;; *) test "$(FORCE)" = 1 || { echo "refusing to roll back: database host '$$host' is not 127.0.0.1 or localhost (FORCE=1 overrides)"; exit 1; } ;; esac
+	@GOOSE_DRIVER=postgres GOOSE_DBSTRING="$$DATABASE_URL" $(GOOSE) -dir $(MIGRATIONS_DIR) down
+
+generate: ## Generate the sqlc code from migrations and queries
+	cd apps/api && sqlc generate
+
+generate-check: ## Fail when the committed sqlc code is out of date
+	cd apps/api && sqlc diff
+
 seed: ## Load development data
 	@echo "seed data does not exist yet (issue #5)"; exit 1
 
@@ -45,7 +57,12 @@ run: ## Run the API
 test: ## Run the API tests
 	cd apps/api && go test -race ./...
 
+test-db: ## Run the API tests including the database tests (needs make db-up)
+	@test -n "$$DATABASE_URL" || { echo "DATABASE_URL is not set: run 'make env'"; exit 1; }
+	cd apps/api && TEST_DATABASE_URL="$$DATABASE_URL" REQUIRE_DB=1 go test -race -count=1 ./...
+
 check: ## Format check, vet and tests for the API
 	@cd apps/api && unformatted=$$(gofmt -l .) && { test -z "$$unformatted" || { echo "not gofmt-ed:"; echo "$$unformatted"; exit 1; }; }
 	cd apps/api && go vet ./...
+	@$(MAKE) --no-print-directory generate-check
 	cd apps/api && go test -race ./...
