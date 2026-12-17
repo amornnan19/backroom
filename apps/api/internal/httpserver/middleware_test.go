@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/amornnan19/backroom/apps/api/internal/config"
+	"github.com/amornnan19/backroom/apps/api/internal/httpx"
 )
 
 func okPinger() Pinger { return fakePinger(func(context.Context) error { return nil }) }
@@ -27,7 +28,7 @@ func testRoutes(mux *http.ServeMux) {
 		panic("boom after write")
 	})
 	mux.HandleFunc("/id", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(requestIDFrom(r.Context())))
+		_, _ = w.Write([]byte(httpx.RequestID(r.Context())))
 	})
 }
 

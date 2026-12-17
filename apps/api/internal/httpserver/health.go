@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/amornnan19/backroom/apps/api/internal/httpx"
 )
 
 // Pinger reports whether the database answers.
@@ -22,7 +24,7 @@ func ping(r *http.Request, log *slog.Logger, db Pinger, timeout time.Duration) b
 		if r.Context().Err() != nil {
 			level = slog.LevelDebug // the client went away; not a database problem
 		}
-		log.Log(r.Context(), level, "database ping failed", "error", err, "request_id", requestIDFrom(r.Context()))
+		log.Log(r.Context(), level, "database ping failed", "error", err, "request_id", httpx.RequestID(r.Context()))
 		return false
 	}
 	return true
@@ -39,16 +41,16 @@ func healthz(log *slog.Logger, db Pinger, timeout time.Duration) http.HandlerFun
 		if !ping(r, log, db, timeout) {
 			database = "down"
 		}
-		writeJSON(w, http.StatusOK, healthBody{Status: "ok", Database: database})
+		httpx.WriteJSON(w, http.StatusOK, healthBody{Status: "ok", Database: database})
 	}
 }
 
 func readyz(log *slog.Logger, db Pinger, timeout time.Duration) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !ping(r, log, db, timeout) {
-			writeError(w, http.StatusServiceUnavailable, "database unavailable")
+			httpx.Write(w, httpx.New(http.StatusServiceUnavailable, "database unavailable"))
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+		httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	}
 }

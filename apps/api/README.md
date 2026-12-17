@@ -131,3 +131,71 @@ After the server has stopped, the database pool is closed with a 5-second
 limit. If it does not close in time (a connection is still held), a warning
 `database pool close timed out` is logged and the process exits with status 1,
 even when the HTTP shutdown was clean.
+
+## Errors and request helpers (`internal/httpx`)
+
+Every error response has one shape, the one Refine's `HttpError` understands:
+
+```json
+{ "statusCode": 422, "message": "Validation failed",
+  "errors": { "sku": ["SKU already exists"] } }
+```
+
+`errors` appears only for field errors. Handlers return an error and let
+`httpx.Handle` (or `httpx.WriteError`) map it:
+
+| Error | Response |
+|---|---|
+| `*httpx.Error` | its own status and message |
+| `pgx.ErrNoRows` | 404 |
+| PostgreSQL `23505` unique violation | 409 `already exists` (422 on a field through `MapConstraint`) |
+| `23503` foreign key, `23514` check | 422 `Validation failed`, no fields (422 on a field through `MapConstraint`) |
+| `23502` not null | 422 on the column, message `is required`, and a warn log: API validation missed the field. API field names equal column names by convention |
+| `23001` restrict violation | 409 `record is in use` |
+| `40001`, `40P01` | 409 `please retry` |
+| request cancelled by the client | 499 `client closed request`, debug log |
+| anything else | 500 `internal server error` |
+
+The real cause of a 5xx is logged with the request id and never sent. 4xx are
+not logged by the helpers; the access log has the status, which is 499 for a
+request the client abandoned.
+
+Constraints are mapped by the handler that knows its fields:
+
+```go
+var productConstraints = httpx.ConstraintFields{
+	"products_sku_key": {Field: "sku", Message: "SKU already exists"},
+}
+// in a handler returning error:
+return httpx.MapConstraint(err, productConstraints)
+```
+
+`MapConstraint` turns a `23505`, `23503` or `23514` on a listed constraint into
+a 422 on that field and returns any other error unchanged, so `Handle` stays
+the single exit.
+
+`httpx.DecodeJSON` requires `Content-Type: application/json` (415), limits the
+body to 1 MiB (413), and rejects `null`, unknown fields, wrong types, empty
+bodies and trailing data (400) without echoing the input. `httpx.NewValidator`
+collects field messages (`Add`, `Check`, `Required`) and `Err()` returns the
+422.
+
+`httpx.UpdateOutcome(rows, exists)` turns the row count of a versioned UPDATE
+into nil, 409 (stale version) or 404; more than one row, or a negative count,
+is a 500. No resource has an update endpoint yet, so the "stale version returns
+409" rule is proven at the helper level here and end to end by the first
+update endpoint.
+
+### Rules for handler authors
+
+- Return errors through `httpx.Handle`. Never put `err.Error()` or any
+  database or decoder text into a response message.
+- Parse and validate ids before running SQL: a malformed uuid that reaches
+  PostgreSQL becomes a 500.
+- Versioned update: run `UPDATE ... WHERE id = $1 AND <tenant filter> AND
+  version = $n`. Only when it affects 0 rows, compute `exists` with a SELECT in
+  the same transaction using the same tenant filter. Never pre-check, and never
+  drop the tenant filter: a record of another branch must stay a 404.
+- `pgx.ErrNoRows` maps to 404 for the main resource only. Wrap a failed
+  secondary lookup in `httpx.Internal`.
+- 499 is what the access log shows for a request the client abandoned.
