@@ -17,6 +17,7 @@ model and rules), section 5 (API conventions), section 9 (tests).
 | `sqlc` | v1.31.1 | generates `internal/dbgen` |
 | `goose` | v3.30.2 | migrations; pinned in the root `Makefile` and in `go.mod`, keep both equal |
 | `github.com/google/uuid` | v1.6.0 | UUIDv7 ids (`uuid.NewV7`) |
+| `github.com/getkin/kin-openapi` | v0.154.0 | validates `openapi.yaml` and the contract tests; imported by tests only |
 | PostgreSQL | 18 (spec minimum) | `compose.yaml` starts it; `uuidv7()` needs 18 |
 
 ## Configuration
@@ -105,6 +106,35 @@ use it anywhere else. All emails use the reserved `.test` domain and phone
 numbers are fake.
 
 Tests can call `seed.Run(ctx, pool)` on a database from `testdb.New`.
+
+## OpenAPI
+
+`openapi.yaml` (OpenAPI 3.0.3, hand-written) describes everything the API
+serves: the paths are the served paths, and the document also defines the
+shared components for the resources to come (the error shape, the list and
+envelope schemas, the list parameters, the `X-CSRF-Token` and `X-Branch-Id`
+headers, the common error responses). The admin SPA generates its types from
+it. It is not served over HTTP.
+
+`internal/contract` (tests only, using `kin-openapi`) fails when the document
+and the code disagree:
+
+- the document is valid OpenAPI, and every operation has a unique camelCase
+  `operationId`, a summary, a tag and the error statuses its kind can return;
+- the routes agree both ways: routes are registered through `httpx.Router`
+  (`httpserver.Build` returns them), and the set of method and path must equal
+  the document's. `HEAD` on the health endpoints is the one exception, left
+  out on both sides;
+- real requests through the real router, against a throwaway database, are
+  checked (request, status, headers, body) against the document, and a
+  documented response that no test triggers fails the test. Response schemas
+  have `additionalProperties: false`, so a field the handler adds but the
+  document lacks fails.
+
+A route and its documentation land in the same change: register routes with
+`httpx.Router.Handle`, add the path to `openapi.yaml`, and add the request that
+triggers each documented response to `internal/contract`. `make check` runs the
+tests that need no database; `make test-db` runs all of them.
 
 ## Health endpoints
 

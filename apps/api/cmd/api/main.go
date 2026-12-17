@@ -118,7 +118,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, h hooks) (e
 			log.Warn("auth workers did not finish in time")
 		}
 	}()
-	srv := httpserver.New(cfg, log, pool, authn.Routes)
+	srv, _ := httpserver.Build(cfg, log, pool, authn.Register)
 	srv.BaseContext = func(net.Listener) context.Context { return baseCtx }
 	if h.wrap != nil {
 		srv.Handler = h.wrap(srv.Handler)

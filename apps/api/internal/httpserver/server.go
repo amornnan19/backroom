@@ -19,15 +19,34 @@ func New(cfg config.Config, log *slog.Logger, db Pinger, register func(mux *http
 }
 
 func newServer(cfg config.Config, log *slog.Logger, db Pinger, pingTimeout time.Duration, extra func(*http.ServeMux)) *http.Server {
+	srv, _ := build(cfg, log, db, pingTimeout, func(r *httpx.Router) {
+		if extra != nil {
+			extra(r.Mux())
+		}
+	})
+	return srv
+}
+
+// Build is New for routes registered through an httpx.Router. It also returns
+// every route the server answers, the health endpoints included, so a test
+// can compare them with the OpenAPI document.
+func Build(cfg config.Config, log *slog.Logger, db Pinger, register func(*httpx.Router)) (*http.Server, []httpx.Route) {
+	return build(cfg, log, db, defaultPingTimeout, register)
+}
+
+func build(cfg config.Config, log *slog.Logger, db Pinger, pingTimeout time.Duration, register func(*httpx.Router)) (*http.Server, []httpx.Route) {
 	mux := http.NewServeMux()
-	mux.Handle("/healthz", getOrHead(healthz(log, db, pingTimeout)))
-	mux.Handle("/readyz", getOrHead(readyz(log, db, pingTimeout)))
+	router := httpx.NewRouter(mux)
+	for _, m := range []string{http.MethodGet, http.MethodHead} {
+		router.Handle(m, "/healthz", healthz(log, db, pingTimeout))
+		router.Handle(m, "/readyz", readyz(log, db, pingTimeout))
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.Write(w, httpx.NotFound())
 	})
 
-	if extra != nil {
-		extra(mux)
+	if register != nil {
+		register(router)
 	}
 
 	var h http.Handler = mux
@@ -43,19 +62,5 @@ func newServer(cfg config.Config, log *slog.Logger, db Pinger, pingTimeout time.
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
-	}
-}
-
-// getOrHead answers any other method with 405 in the error shape. The method
-// is checked here rather than in the mux pattern because the catch-all "/"
-// route would turn a wrong method into a 404.
-func getOrHead(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
-			httpx.Write(w, httpx.MethodNotAllowed())
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+	}, router.Routes()
 }
