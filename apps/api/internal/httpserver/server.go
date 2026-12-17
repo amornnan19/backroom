@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/amornnan19/backroom/apps/api/internal/config"
+	"github.com/amornnan19/backroom/apps/api/internal/httpx"
 )
 
 // New builds the HTTP server. Chain, outermost first: request id, access log,
@@ -21,7 +22,7 @@ func newServer(cfg config.Config, log *slog.Logger, db Pinger, pingTimeout time.
 	mux.Handle("/healthz", getOrHead(healthz(log, db, pingTimeout)))
 	mux.Handle("/readyz", getOrHead(readyz(log, db, pingTimeout)))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		writeError(w, http.StatusNotFound, "not found")
+		httpx.Write(w, httpx.NotFound())
 	})
 
 	if extra != nil {
@@ -50,7 +51,7 @@ func getOrHead(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			w.Header().Set("Allow", "GET, HEAD")
-			writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+			httpx.Write(w, httpx.MethodNotAllowed())
 			return
 		}
 		next.ServeHTTP(w, r)
