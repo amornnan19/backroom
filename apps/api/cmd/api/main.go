@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/amornnan19/backroom/apps/api/internal/config"
 	"github.com/amornnan19/backroom/apps/api/internal/database"
@@ -40,7 +41,14 @@ func (e loggedError) Unwrap() error { return e.err }
 type hooks struct {
 	ready func(addr string)               // called once the listener is bound
 	wrap  func(http.Handler) http.Handler // wraps the server handler
+
+	closePool        func()        // replaces pool.Close
+	poolCloseTimeout time.Duration // replaces poolCloseTimeout
 }
+
+// poolCloseTimeout bounds how long shutdown waits for the database pool to
+// close. pool.Close blocks until every acquired connection is released.
+const poolCloseTimeout = 5 * time.Second
 
 func run(ctx context.Context, getenv func(string) string, stderr io.Writer) error {
 	return runWith(ctx, getenv, stderr, hooks{})
@@ -59,7 +67,7 @@ func runWith(ctx context.Context, getenv func(string) string, stderr io.Writer, 
 	return nil
 }
 
-func serve(ctx context.Context, cfg config.Config, log *slog.Logger, h hooks) error {
+func serve(ctx context.Context, cfg config.Config, log *slog.Logger, h hooks) (err error) {
 	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -67,8 +75,25 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, h hooks) er
 	if err != nil {
 		return err
 	}
-	// Deferred, so the pool closes only after the server has stopped.
-	defer pool.Close()
+	closer := pool.Close
+	if h.closePool != nil {
+		closer = h.closePool
+	}
+	timeout := poolCloseTimeout
+	if h.poolCloseTimeout > 0 {
+		timeout = h.poolCloseTimeout
+	}
+	// Deferred, so the pool closes only after the server has stopped. A pool
+	// that does not close in time means a connection is still held: fail the run
+	// even if the HTTP shutdown was clean.
+	defer func() {
+		if !closeWithin(closer, timeout) {
+			log.Warn("database pool close timed out", "timeout", timeout)
+			if err == nil {
+				err = errors.New("database pool close timed out")
+			}
+		}
+	}()
 
 	ln, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
@@ -110,4 +135,20 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, h hooks) er
 	}
 	log.Info("stopped")
 	return nil
+}
+
+// closeWithin runs closer and reports whether it returned within timeout. On
+// timeout the goroutine running closer is abandoned: the process is exiting.
+func closeWithin(closer func(), timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		closer()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
 }

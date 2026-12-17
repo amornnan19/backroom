@@ -106,18 +106,28 @@ func (s *statusWriter) FlushError() error {
 func (s *statusWriter) Flush() { _ = s.FlushError() }
 
 // accessLog owns the statusWriter and logs in a defer, so a request that
-// panics or is aborted still gets its line.
+// panics or is aborted still gets its line. A request that ended by panicking
+// with http.ErrAbortHandler is marked aborted=true; the panic is re-raised.
 func accessLog(log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		defer func() {
-			log.Info("request",
+			rec := recover()
+			attrs := []any{
 				"method", r.Method,
 				"path", r.URL.Path,
 				"status", sw.status,
 				"duration", time.Since(start),
-				"request_id", requestIDFrom(r.Context()))
+				"request_id", requestIDFrom(r.Context()),
+			}
+			if rec == http.ErrAbortHandler {
+				attrs = append(attrs, "aborted", true)
+			}
+			log.Info("request", attrs...)
+			if rec != nil {
+				panic(rec)
+			}
 		}()
 		next.ServeHTTP(sw, r)
 	})
