@@ -1,0 +1,52 @@
+name: api
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check and database tests
+    # A pull request from a branch of this repository already runs on push.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: backroom
+          POSTGRES_PASSWORD: backroom
+          POSTGRES_DB: backroom_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U backroom -d backroom_ci"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      # A throwaway database inside this job; not a secret.
+      DATABASE_URL: postgres://backroom:backroom@127.0.0.1:5432/backroom_ci?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/api/go.mod
+          cache-dependency-path: apps/api/go.sum
+      - uses: sqlc-dev/setup-sqlc@v5
+        with:
+          sqlc-version: "1.31.1"
+      - name: Format, vet, generated code, database-free tests
+        run: make check
+      - name: Migrations apply to an empty database
+        run: make migrate
+      - name: Tests against PostgreSQL
+        run: make test-db
