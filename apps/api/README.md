@@ -199,3 +199,107 @@ update endpoint.
 - `pgx.ErrNoRows` maps to 404 for the main resource only. Wrap a failed
   secondary lookup in `httpx.Internal`.
 - 499 is what the access log shows for a request the client abandoned.
+
+## Lists (`internal/listquery`)
+
+Every list endpoint turns Refine's `getList`, `getMany` and the cursor lists
+into SQL with `listquery.Parse`. sqlc cannot express a dynamic `WHERE`, so list
+queries are built here and run with pgx. SQL text comes only from the strings
+in the resource definition (constants we write) and the fixed operator
+templates; a client never names a column or an operator in SQL, it picks one
+from the allowlist by exact lookup, and every client value is a bound
+parameter. Nothing formats a client string into SQL.
+
+There is no route yet: handlers arrive with the resources.
+
+### Parameters
+
+| Mode | Chosen by | Parameters | Order |
+|---|---|---|---|
+| many | `ids` | `ids=<uuid>,<uuid>`, 1 to 100, duplicates removed; no other list parameter | id ascending, no limit |
+| cursor | `cursor` (empty for the first page) | `cursor`, `per_page`, `filters`; needs `AllowCursor`; `sort` and `page` are rejected | id descending |
+| page | neither | `page` (from 1), `per_page` (default 20, 1 to 100; `0` is invalid), `sort`, `filters`; needs `AllowPage` | `sort`, then the id |
+
+- `sort=-created_at,name`: at most 3 keys, each `Sortable`, no repeats, `-` for
+  descending. The id column is always the last key, in the direction of the
+  first, so pages never overlap. Without `sort`, `DefaultSort` and then id
+  descending.
+- `(page - 1) * per_page` above 100000 is a 422: page deeper through filters or
+  the cursor.
+- The cursor is opaque (base64url of `{"id":"<uuid>"}`). The query fetches
+  `per_page + 1` rows; `listquery.Page` drops the extra one and returns the next
+  cursor, `""` on the last page. Cursor mode has no total, and `Count` panics
+  there.
+- `filters` is the JSON of `CrudFilters`, at most 8192 bytes, groups nested at
+  most 3 deep, at most 20 conditions, string values at most 200 characters,
+  `in`/`nin` lists of 1 to 100 items, no empty group, no keys other than
+  `field`, `operator` and `value`. The top level is AND.
+- A parameter given twice is a 422. Parameters that are not list parameters are
+  ignored, so a handler can read its own (`resource`, `record_id`).
+- Every error is a 422 keyed by the parameter (`filters`, `sort`, `page`,
+  `per_page`, `cursor`, `ids`). A message names a field or operator only when it
+  is in the allowlist; an unknown field is `unknown field`, never echoed.
+
+### Operators and values
+
+| Type | Operators |
+|---|---|
+| Text | `eq ne eqs nes in nin contains ncontains containss ncontainss startswith nstartswith startswiths nstartswiths endswith nendswith endswiths nendswiths null nnull` |
+| Int, Money, Time | `eq ne lt gt lte gte in nin between nbetween null nnull` |
+| UUID, Enum | `eq ne in nin null nnull` |
+| Bool | `eq ne null nnull` |
+
+`ina` and `nina` are not supported. A field's `Ops` can narrow its type's list.
+Values are converted strictly before SQL: a UUID is the 36-character form;
+Int (32-bit) and Money (64-bit) are a JSON integer or a string of digits with
+an optional `-`; Bool is `true`/`false` or those strings; Time is RFC 3339
+with a zone (a bare `YYYY-MM-DD` is rejected, because reading it as UTC would
+shift a Bangkok day by seven hours); Text is a string without NUL; an Enum
+value must be in `Enum`. A wrong type is a 422 on `filters`, never a database error.
+
+- `eq` and `eqs` are plain equality, case-sensitive; the case-insensitive
+  `contains`, `startswith` and `endswith` use `ilike`, the `s` variants `like`.
+  `%`, `_` and `\` in the value match literally.
+- **NULL:** the negative operators (`ne`, `nes`, `nin`, `nbetween` and every
+  `n...` text operator) include rows where the column is NULL: "not X" means
+  every row that is not X. `ne` is `is distinct from`. `null` and `nnull` ignore
+  the value.
+
+### Defining a resource
+
+```go
+var products = listquery.Resource{
+	Fields: map[string]listquery.Field{
+		"sku":         {Column: "p.sku", Type: listquery.Text, Sortable: true},
+		"status":      {Column: "p.status", Type: listquery.Enum, Enum: []string{"draft", "active", "archived"}},
+		"price":       {Column: "p.price", Type: listquery.Money, Sortable: true},
+		"category.id": {Column: "p.category_id", Type: listquery.UUID},
+	},
+	DefaultSort: []listquery.Sort{{Field: "sku"}},
+	IDColumn:    "p.id",
+	AllowPage:   true,
+}
+
+// a test: products.Validate() must return nil
+
+q, err := listquery.Parse(r.URL.Query(), products)
+if err != nil {
+	return err // a 422 from httpx
+}
+from := "products p"
+base := listquery.Cond{SQL: "p.status <> $1", Args: []any{"archived"}} // your own filter, $1..$k
+sql, args := q.Select("p.id, p.sku, p.price", from, base)
+// run sql with args through pgx, then:
+countSQL, countArgs := q.Count(from, base)
+// httpx.WriteList(w, rows, total)
+```
+
+`Select` and `Count` number the placeholders after `base.Args`. `Where`,
+`OrderBy` and `LimitOffset` return the single clauses (`where ...`,
+`order by ...`, `limit ... offset ...`) for a query that needs a different shape.
+`columns` and `from` are trusted text from the handler, never from the request.
+
+Responses: `httpx.WriteList(w, data, total)` writes `{"data":[...],"total":n}`,
+`httpx.WriteCursorList(w, data, next)` writes `{"data":[...],"next_cursor":...}`
+(`null` when `next` is empty) and `httpx.WriteMany(w, data)` writes
+`{"data":[...]}`. An empty or nil slice is `[]`, never `null`.
