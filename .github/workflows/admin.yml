@@ -1,0 +1,36 @@
+name: admin
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: admin-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: format, lint, types, tests, build
+    # A pull request from a branch of this repository already runs on push.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: apps/admin/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: apps/admin/pnpm-lock.yaml
+      - name: Install from the lockfile
+        run: make admin-install
+      - name: Format, lint, typecheck, tests, build
+        run: make admin-check
+      - name: No known vulnerabilities in production dependencies
+        run: pnpm --dir apps/admin audit --prod

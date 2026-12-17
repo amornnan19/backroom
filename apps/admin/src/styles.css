@@ -1,0 +1,21 @@
+/* Keyboard focus: the same ring Ant Design draws on its buttons. */
+a:focus-visible,
+button:focus-visible,
+[role="button"]:focus-visible,
+[tabindex]:focus-visible {
+  outline: 4px solid rgba(22, 119, 255, 0.35);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+
+/*
+ * The themed sider draws its phone-width menu button with position: fixed at
+ * top: 64px, which lands on the page content. Move it into the 64px header.
+ */
+.backroom-sider {
+  display: contents;
+}
+
+.backroom-sider > .ant-btn {
+  top: 12px !important;
+}

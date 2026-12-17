@@ -1,0 +1,7 @@
+minimumReleaseAgeExclude:
+  - react-router@7.18.8
+
+# path-to-regexp 8.2.0 (pulled in by @ant-design/pro-layout through
+# @refinedev/antd) has two denial-of-service advisories fixed in 8.4.0.
+overrides:
+  "path-to-regexp@>=8.0.0 <8.4.0": 8.4.2
