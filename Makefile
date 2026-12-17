@@ -9,7 +9,7 @@ MIGRATIONS_DIR ?= apps/api/migrations
 GOOSE := go run github.com/pressly/goose/v3/cmd/goose@v3.30.2
 
 .DEFAULT_GOAL := help
-.PHONY: help env db-up db-down db-reset db-psql migrate migrate-down generate generate-check seed run test test-db check test-timing
+.PHONY: help env db-up db-down db-reset db-psql migrate migrate-down generate generate-check seed run test test-db check test-timing admin-generate
 
 help: ## List the targets
 	@awk 'BEGIN { FS = ":.*## " } /^[a-z-]+:.*## / { printf "  %-14s %s\n", $$1, $$2 }' $(firstword $(MAKEFILE_LIST))
@@ -78,5 +78,8 @@ admin-install: ## Install the admin app's dependencies from the lockfile
 admin-dev: ## Run the admin app's dev server on port 5173
 	cd apps/admin && pnpm dev
 
+admin-generate: ## Regenerate the admin app's API types from apps/api/openapi.yaml
+	cd apps/admin && pnpm gen:api
+
 admin-check: ## Format check, lint, type check, tests and build for the admin app
-	cd apps/admin && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build
+	cd apps/admin && pnpm gen:api:check && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build

@@ -5,3 +5,10 @@ minimumReleaseAgeExclude:
 # @refinedev/antd) has two denial-of-service advisories fixed in 8.4.0.
 overrides:
   "path-to-regexp@>=8.0.0 <8.4.0": 8.4.2
+
+# openapi-typescript 7.13.0 declares typescript ^5 as its peer; it is used here
+# with TypeScript 6 only to print the generated types, and the result is
+# checked by `pnpm gen:api:check` and by the type check.
+peerDependencyRules:
+  allowedVersions:
+    "openapi-typescript>typescript": "6"
