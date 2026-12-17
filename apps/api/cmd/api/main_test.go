@@ -32,16 +32,18 @@ type running struct {
 
 // start runs the server and waits until its listener is bound.
 func start(t *testing.T, addr string, extra map[string]string, wrap func(http.Handler) http.Handler) *running {
+	return startHooks(t, addr, extra, hooks{wrap: wrap})
+}
+
+func startHooks(t *testing.T, addr string, extra map[string]string, h hooks) *running {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	r := &running{cancel: cancel, done: make(chan error, 1), stderr: &bytes.Buffer{}}
 	ready := make(chan string, 1)
 	go func() {
-		r.done <- runWith(ctx, testEnv(addr, extra), r.stderr, hooks{
-			ready: func(a string) { ready <- a },
-			wrap:  wrap,
-		})
+		h.ready = func(a string) { ready <- a }
+		r.done <- runWith(ctx, testEnv(addr, extra), r.stderr, h)
 	}()
 	select {
 	case r.addr = <-ready:
@@ -152,5 +154,59 @@ func TestShutdownTimeoutForcesClose(t *testing.T) {
 	case <-handlerCtxDone:
 	case <-time.After(2 * time.Second):
 		t.Fatal("in-flight handler context was not cancelled")
+	}
+}
+
+func TestPoolCloseTimeoutFailsRun(t *testing.T) {
+	block := make(chan struct{})
+	defer close(block)
+	r := startHooks(t, "127.0.0.1:0", nil, hooks{
+		closePool:        func() { <-block },
+		poolCloseTimeout: 100 * time.Millisecond,
+	})
+
+	r.cancel()
+	select {
+	case err := <-r.done:
+		if err == nil {
+			t.Fatal("run returned nil although the pool did not close")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("run did not return: pool close is not bounded")
+	}
+	if !strings.Contains(r.stderr.String(), "database pool close timed out") {
+		t.Fatalf("missing warning in log: %s", r.stderr.String())
+	}
+}
+
+func TestPoolClosedOnceAfterServerStops(t *testing.T) {
+	var calls atomic.Int32
+	var acceptedAtClose atomic.Bool
+	var addr atomic.Value
+	r := startHooks(t, "127.0.0.1:0", nil, hooks{
+		closePool: func() {
+			calls.Add(1)
+			if c, err := net.DialTimeout("tcp", addr.Load().(string), 200*time.Millisecond); err == nil {
+				c.Close()
+				acceptedAtClose.Store(true)
+			}
+		},
+	})
+	addr.Store(r.addr)
+
+	r.cancel()
+	select {
+	case err := <-r.done:
+		if err != nil {
+			t.Fatalf("run: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run did not return")
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("closer called %d times", n)
+	}
+	if acceptedAtClose.Load() {
+		t.Fatal("pool was closed while the server still accepted connections")
 	}
 }

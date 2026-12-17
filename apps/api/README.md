@@ -95,7 +95,8 @@ it is 1 to 64 characters of `A-Z a-z 0-9 _ -`; otherwise a new id is made.
 Middleware, outermost first: request id, access log, panic recovery. The access
 log wraps the recovery, so a recovered panic is logged as a 500. If a handler
 panics after it has started the response, the connection is cut rather than
-appending an error body. The access log never records headers, query strings
+appending an error body. A request that ended by aborting the connection is logged with `aborted=true`;
+other requests have no such attribute. The access log never records headers, query strings
 or bodies.
 
 ## Shutdown
@@ -104,3 +105,8 @@ or bodies.
 `SHUTDOWN_TIMEOUT` for requests in flight. If they do not finish, their
 contexts are cancelled, the connections are closed and the process exits with
 status 1. A second signal terminates the process at once.
+
+After the server has stopped, the database pool is closed with a 5-second
+limit. If it does not close in time (a connection is still held), a warning
+`database pool close timed out` is logged and the process exits with status 1,
+even when the HTTP shutdown was clean.
