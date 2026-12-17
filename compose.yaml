@@ -1,0 +1,24 @@
+# Local development only. The credentials below are for a throwaway database
+# bound to 127.0.0.1 and are never used anywhere else.
+name: backroom
+
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: backroom
+      POSTGRES_PASSWORD: backroom
+      POSTGRES_DB: backroom_dev
+    ports:
+      - "127.0.0.1:${DB_PORT:-54320}:5432"
+    volumes:
+      # PostgreSQL 18 images keep data under /var/lib/postgresql/<major>.
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U backroom -d backroom_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  db-data:

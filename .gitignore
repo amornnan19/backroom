@@ -23,3 +23,4 @@ dist/
 # Agent working files: this repository is public, so plans are never committed
 .claude/plans/
 .claude/worktrees/
+.claude/agent-memory/
