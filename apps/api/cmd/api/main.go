@@ -18,8 +18,10 @@ import (
 	"github.com/amornnan19/backroom/apps/api/internal/config"
 	"github.com/amornnan19/backroom/apps/api/internal/database"
 	"github.com/amornnan19/backroom/apps/api/internal/httpserver"
+	"github.com/amornnan19/backroom/apps/api/internal/httpx"
 	"github.com/amornnan19/backroom/apps/api/internal/logging"
 	"github.com/amornnan19/backroom/apps/api/internal/mailer"
+	"github.com/amornnan19/backroom/apps/api/internal/suppliers"
 )
 
 func main() {
@@ -118,7 +120,11 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, h hooks) (e
 			log.Warn("auth workers did not finish in time")
 		}
 	}()
-	srv, _ := httpserver.Build(cfg, log, pool, authn.Register)
+	supplierRoutes := suppliers.New(pool, log)
+	srv, _ := httpserver.Build(cfg, log, pool, func(r *httpx.Router) {
+		authn.Register(r)
+		supplierRoutes.Register(r, authn.Authenticated)
+	})
 	srv.BaseContext = func(net.Listener) context.Context { return baseCtx }
 	if h.wrap != nil {
 		srv.Handler = h.wrap(srv.Handler)

@@ -149,6 +149,46 @@ func TestNotNullWithColumnIsFieldErrorAndWarns(t *testing.T) {
 	}
 }
 
+func TestStatementTimeoutIsServerBusyAndWarns(t *testing.T) {
+	err := fmt.Errorf("select suppliers: %w", &pgconn.PgError{
+		Code: "57014", Message: "canceling statement due to statement timeout", Detail: "secret detail",
+	})
+	rec, logs := doWrite(err)
+	if want := `{"statusCode":503,"message":"server busy"}` + "\n"; rec.Code != 503 || rec.Body.String() != want {
+		t.Fatalf("%d %q", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Retry-After"); got != "5" {
+		t.Errorf("Retry-After = %q, want 5", got)
+	}
+	if n := strings.Count(strings.TrimSpace(logs), "\n") + 1; n != 1 || !strings.Contains(logs, `"level":"WARN"`) || !strings.Contains(logs, "req-123") {
+		t.Errorf("want one warn line with the request id: %s", logs)
+	}
+	if strings.Contains(logs, `"level":"ERROR"`) {
+		t.Errorf("a statement timeout is not an error-level event: %s", logs)
+	}
+}
+
+// A handler wraps a failed secondary lookup in Internal; a timeout inside it
+// is still a 503, not a 500.
+func TestStatementTimeoutInsideInternalIsServerBusy(t *testing.T) {
+	err := fmt.Errorf("update: %w", Internal(fmt.Errorf("exists: %w", &pgconn.PgError{Code: "57014"})))
+	rec, logs := doWrite(err)
+	if want := `{"statusCode":503,"message":"server busy"}` + "\n"; rec.Code != 503 || rec.Body.String() != want {
+		t.Fatalf("%d %q", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Retry-After"); got != "5" {
+		t.Errorf("Retry-After = %q, want 5", got)
+	}
+	if strings.Contains(logs, `"level":"ERROR"`) {
+		t.Errorf("a statement timeout is not an error-level event: %s", logs)
+	}
+	// Any other cause inside Internal stays a 500.
+	rec, _ = doWrite(Internal(&pgconn.PgError{Code: "22021"}))
+	if rec.Code != 500 {
+		t.Errorf("another cause: %d", rec.Code)
+	}
+}
+
 func TestMapConstraint(t *testing.T) {
 	c := ConstraintFields{"products_sku_key": {"sku", "SKU already exists"}}
 	want := `{"statusCode":422,"message":"Validation failed","errors":{"sku":["SKU already exists"]}}` + "\n"

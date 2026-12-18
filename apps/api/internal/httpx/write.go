@@ -76,6 +76,14 @@ func MapConstraint(err error, c ConstraintFields) error {
 	return err
 }
 
+// sqlstateQueryCanceled is what PostgreSQL reports when statement_timeout
+// ends a statement. The pool sets that timeout (see database.Open), so a slow
+// list filter answers 503 `server busy` instead of holding a connection.
+const (
+	sqlstateQueryCanceled  = "57014"
+	queryTimeoutRetryAfter = 5 * time.Second
+)
+
 func logOrDefault(log *slog.Logger) *slog.Logger {
 	if log == nil {
 		return slog.Default()
@@ -109,7 +117,11 @@ func WriteError(w http.ResponseWriter, r *http.Request, log *slog.Logger, err er
 		log.Warn("not-null violation: API validation missed a required field",
 			"column", pg.ColumnName, "request_id", id)
 	}
-	if !validStatus(e.Status) {
+	if errors.As(err, &pg) && pg.Code == sqlstateQueryCanceled {
+		// The statement timeout (or a cancel): expected under load, so a
+		// warning, not the error log of a failure.
+		log.Warn("query cancelled by the database", "request_id", id)
+	} else if !validStatus(e.Status) {
 		log.Error("invalid error status", "status", e.Status, "request_id", id)
 	} else if e.Status >= 500 {
 		cause := e.cause
@@ -129,6 +141,12 @@ func cancelled(r *http.Request, err error) bool {
 func toError(err error) *Error {
 	var e *Error
 	if errors.As(err, &e) {
+		// A handler may wrap a failed secondary lookup in Internal; a timeout
+		// inside it is still "server busy", not a failure of ours.
+		var pg *pgconn.PgError
+		if e.Status == 500 && errors.As(e.cause, &pg) && pg.Code == sqlstateQueryCanceled {
+			return ServiceUnavailable(queryTimeoutRetryAfter)
+		}
 		return e
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -160,6 +178,8 @@ func fromPg(pg *pgconn.PgError) *Error {
 		return Validation(nil)
 	case "40001", "40P01":
 		return Conflict("please retry")
+	case sqlstateQueryCanceled:
+		return ServiceUnavailable(queryTimeoutRetryAfter)
 	}
 	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -175,16 +176,19 @@ func (x *exerciser) do(c call) result {
 				x.t.Errorf("%s: the request does not match the document: %v", label, err)
 			}
 		}
-	case isRouteError(err, routers.ErrMethodNotAllowed):
-		item := x.doc.Paths.Find(c.path)
+	case isRouteError(err, routers.ErrMethodNotAllowed),
+		// The router reports a method a templated path lacks as an unknown
+		// path; the document's own lookup below tells the two apart.
+		c.want == http.StatusMethodNotAllowed && isRouteError(err, routers.ErrPathNotFound):
+		docPath, item := x.pathItem(c.path)
 		if item == nil || len(item.Operations()) == 0 {
 			x.t.Fatalf("%s: 405 on a path the document does not list", label)
 		}
 		var methods []string
 		for m, op := range item.Operations() {
 			methods = append(methods, m)
-			route = &routers.Route{Spec: x.doc, Path: c.path, PathItem: item, Method: m, Operation: op}
-			covered = append(covered, m+" "+c.path)
+			route = &routers.Route{Spec: x.doc, Path: docPath, PathItem: item, Method: m, Operation: op}
+			covered = append(covered, m+" "+docPath)
 		}
 		if c.path == "/healthz" || c.path == "/readyz" {
 			methods = append(methods, http.MethodHead) // the one undocumented method
@@ -228,6 +232,26 @@ func (x *exerciser) do(c call) result {
 	}
 	return out
 }
+
+// pathItem finds the document's entry for a served path: the exact key, or a
+// templated one (`/suppliers/{id}`) whose placeholders match one segment each.
+func (x *exerciser) pathItem(path string) (string, *openapi3.PathItem) {
+	if item := x.doc.Paths.Value(path); item != nil {
+		return path, item
+	}
+	for key, item := range x.doc.Paths.Map() {
+		if !strings.Contains(key, "{") {
+			continue
+		}
+		pattern := "^" + placeholder.ReplaceAllString(regexp.QuoteMeta(key), "[^/]+") + "$"
+		if ok, _ := regexp.MatchString(pattern, path); ok {
+			return key, item
+		}
+	}
+	return path, nil
+}
+
+var placeholder = regexp.MustCompile(`\\\{[^/]*?\\\}`)
 
 func itoa(n int) string {
 	b, _ := json.Marshal(n)

@@ -247,6 +247,15 @@ func TestCoverage(t *testing.T) {
 	if got := rowsOf(t, pool, `select count(*)::text from product_variants`); got[0] != "12" {
 		t.Errorf("variants = %v, want 12", got)
 	}
+	// Two suppliers are used by purchase orders and two are not, so deleting a
+	// supplier can be tried both ways in development.
+	if got := rowsOf(t, pool, `select count(*)::text from suppliers`); got[0] != "4" {
+		t.Errorf("suppliers = %v, want 4", got)
+	}
+	if got := rowsOf(t, pool, `select name from suppliers s
+		where not exists (select 1 from purchase_orders p where p.supplier_id = s.id) order by name`); !slices.Equal(got, []string{"Baan Suan Textiles", "Siam Paper Supply"}) {
+		t.Errorf("suppliers without a purchase order = %v", got)
+	}
 }
 
 func TestNoSecrets(t *testing.T) {

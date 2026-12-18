@@ -86,7 +86,10 @@ on conflict do nothing;
 
 insert into suppliers (id, name, phone, email) values
   ('01940800-0000-7000-8000-000000000001', 'Example Textiles Co.', '000-000-0001', 'sales@textiles.test'),
-  ('01940800-0000-7000-8000-000000000002', 'Sample Accessories Ltd.', '000-000-0002', 'orders@accessories.test')
+  ('01940800-0000-7000-8000-000000000002', 'Sample Accessories Ltd.', '000-000-0002', 'orders@accessories.test'),
+  -- No purchase order uses these two, so a delete can be tried in development.
+  ('01940800-0000-7000-8000-000000000003', 'Baan Suan Textiles', '000-000-0003', 'sales@baansuan.test'),
+  ('01940800-0000-7000-8000-000000000004', 'Siam Paper Supply', '000-000-0004', 'orders@siampaper.test')
 on conflict do nothing;
 
 insert into customers (id, name, phone, email) values
