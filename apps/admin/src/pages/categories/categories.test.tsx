@@ -115,6 +115,17 @@ async function openMenu(name: string) {
   await until(() => expect(menuElement()).toBeUndefined());
   fireEvent.click(more(name));
   await until(() => expect(menuElement()).toBeDefined());
+  // An opened menu takes focus three animation frames later (rc-dropdown's
+  // `raf(focusMenu, 3)`; not at all when its first item is disabled). A test
+  // that picks an item before that sees the menu take focus back after the
+  // screen has already moved it: the fake API answers within those frames,
+  // which no person can. So the menu is handed over only after the frames it
+  // asked for when it opened have run, and one more.
+  for (let frame = 0; frame < 4; frame += 1) {
+    await act(
+      () => new Promise<void>((done) => requestAnimationFrame(() => done())),
+    );
+  }
 }
 
 // A disabled item carries its reason as a second line, which is part of its
