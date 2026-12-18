@@ -18,4 +18,66 @@ button:focus-visible,
 
 .backroom-sider > .ant-btn {
   top: 12px !important;
+  left: 12px !important;
+}
+
+/* The user menu: icon, name (cut with an ellipsis, so a long name cannot push
+   the menu out of the 64px header) and caret. */
+.backroom-user-menu {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 50vw;
+}
+
+.backroom-user-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The profile link fills its whole menu row, not only its text. */
+.backroom-user-menu-popup .ant-dropdown-menu-item > a {
+  display: block;
+  margin: -5px -12px;
+  padding: 5px 12px;
+}
+
+@media (max-width: 991px) {
+  .backroom-user-menu-popup .ant-dropdown-menu-item {
+    min-height: 40px;
+    display: flex;
+    align-items: center;
+  }
+
+  .backroom-user-menu-popup .ant-dropdown-menu-item > a {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    min-height: 40px;
+  }
+}
+
+/* The signed-out pages: one centred card, full width minus the margins on a
+   phone. */
+.backroom-auth {
+  min-height: 100dvh;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 16px;
+}
+
+.backroom-auth-card {
+  width: 400px;
+  max-width: 100%;
+}
+
+.backroom-auth-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
 }

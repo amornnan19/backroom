@@ -1,8 +1,8 @@
 # admin
 
 The Backroom admin single-page app: Vite, React, TypeScript, Refine and Ant
-Design. It is an empty shell: the Ant Design layout (sider, header, title
-"Backroom") around a blank dashboard. See [docs/spec.md](../../docs/spec.md):
+Design. The Ant Design layout (sider, header with the user menu, title
+"Backroom") around a blank dashboard, behind sign-in. See [docs/spec.md](../../docs/spec.md):
 section 6 (screens) and section 8 (coverage matrix).
 
 ## Versions
@@ -43,10 +43,57 @@ Inside `apps/admin`, `pnpm dev`, `build`, `preview`, `typecheck`, `lint`,
 The dev server proxies `/api`, `/healthz` and `/readyz` to the API at
 `http://127.0.0.1:8080`, so the browser talks to the API from the same origin.
 The API has no CORS on purpose; do not add it, add a proxy entry instead.
+`changeOrigin` stays off, see Authentication.
+
+## Authentication
+
+- `src/api/http.ts` is the only place that calls `fetch`. `src/api/auth.ts`
+  wraps the `/api/v1/auth` endpoints with the generated types.
+- `src/providers/auth-provider.ts` is Refine's `AuthProvider`. `login` posts the
+  credentials, then calls `GET /me`; `check` is `GET /me` (concurrent calls share
+  one request); a 401 signs out, any other failure does not.
+- The session is an `HttpOnly` cookie set by the API; JavaScript never sees it.
+  The CSRF token comes only from `GET /me` and is held in a module variable in
+  `src/api/http.ts` (never in `localStorage`, `sessionStorage` or a cookie), so
+  a page reload fetches it again. Unsafe requests send it as `X-CSRF-Token`.
+- `src/guards.tsx` holds the two route guards, written on Refine's
+  `useIsAuthenticated` instead of `<Authenticated>`: Refine invalidates the
+  session check after every sign-in attempt, and `<Authenticated>` unmounts its
+  children while the check runs, which emptied the login form. `RequireAuth`
+  covers everything except `/login`, `/forgot-password` and `/reset-password`
+  (signed out goes to `/login?to=<path>`; a check that fails without a 401
+  shows a "Cannot reach the server" result with Retry, not the login page).
+  `RequireGuest` covers the three public pages and sends a signed-in user on.
+  Only a plain same-origin path is followed in `to` (`readTo` in
+  `src/providers/auth-provider.ts`); anything else is dropped from the URL.
+- A 401 on any request ends the session and goes to
+  `/login?reason=expired&to=<path>`, where the page says the session ended.
+- The login, forgot-password and reset-password pages are written by hand
+  (`src/pages/auth/`), not Refine's `AuthPage`: they keep the form and the
+  failure on the page, show a failure inline and not as a toast, and use
+  `autocomplete` values a password manager understands. `/profile` is written
+  by hand too. There is one way to sign out, the header menu; the sider's own
+  `Logout` item is removed.
+- The API refuses a request whose `Origin` is not its own `scheme://host`, so
+  the Vite proxy must pass the browser's `Host` header through. Do not set
+  `changeOrigin: true`; a 403 `cross-origin request refused` means it is on.
+  In production the reverse proxy must likewise pass the original `Host` header
+  to the API, or the API must be configured with `TRUST_PROXY` and
+  `ALLOWED_ORIGINS`.
+
+To try it:
+
+1. `make db-up && make migrate && make seed`
+2. `make run` (in a second terminal; add `COOKIE_SECURE=false MAILER=log` over
+   plain HTTP: the reset link is then written to the API's log)
+3. `make admin-dev`, open http://127.0.0.1:5173 and sign in as
+   `owner@backroom.test` with the development password in
+   [apps/api/README.md](../api/README.md).
 
 ## Deliberately missing
 
-- Data provider and auth provider (the API client and the login page).
+- Data provider (issue #13), permissions and branch switching (#20 to #22),
+  invitations (#24).
 - i18n (copy is English for now).
 - Resources other than the dashboard.
 
@@ -58,11 +105,12 @@ makes any request on mount. There are no external fonts, scripts or analytics.
 
 ## Layout notes
 
-`src/layout.tsx` holds an empty `Header` (a `<header>` bar; no user menu until
-authentication exists) and a `Sider` wrapper around Refine's `ThemedSider`.
+`src/layout.tsx` holds the `Header` (a `<header>` bar with the user menu on
+the right) and a `Sider` wrapper around Refine's `ThemedSider`.
 At phone and tablet widths `ThemedSider` draws its menu button with
 `position: fixed; top: 64px`, which covers the page content. `src/styles.css`
-moves that button into the header (`.backroom-sider > .ant-btn`). Revisit it
+moves that button into the header (`.backroom-sider > .ant-btn`: `top: 12px`)
+and, on a phone, 12 px in from the screen edge (`left: 12px`). Revisit it
 when `@refinedev/antd` is upgraded.
 
 ## Known warnings
