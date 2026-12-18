@@ -94,7 +94,7 @@ To try it:
 
 - Permissions and branch switching (#20 to #22), invitations (#24).
 - i18n (copy is English for now).
-- Resources other than suppliers and categories.
+- Resources other than suppliers, categories and products.
 
 ## Suppliers (the pattern for the next resources)
 
@@ -223,6 +223,66 @@ table.
   looked for, and the page's `Tree` is wrapped (`vi.mock("antd")`) so a test can
   hand `onDrop` the information Ant Design would.
 
+## Products (the form, and the list with filters)
+
+`/products`, `/products/new` and `/products/:id/edit` (`src/pages/products/`).
+Money is integer satang everywhere; `src/money.ts` turns what is typed into
+satang by reading the digits as text (`toSatang`, never a multiplication) and
+formats satang as `฿1,290.00` (`formatBaht`) or as an input's text
+(`formatAmount`).
+
+- `list.tsx` follows suppliers (table from 576 px, cards below, the URL holds
+  page, sort and filters, the last rows stay when a reload fails, a page past
+  the end moves to the last one, an in-row `Undo` for a delete). It differs in
+  three ways. **Delete is only offered on a draft**, the API refusing the rest
+  (a 409 for a draft that has history, or for a product that stopped being a
+  draft, has its own message). **Filters**: the search box is an `or` group of
+  `name contains` and `sku contains` (`filters.ts` writes and reads the
+  `CrudFilter`s; a value that comes back from the URL is text, so every value
+  is read as either), and a `Filters` button opens `filter-panel.tsx` (status
+  `in`, category `eq`, price `gte` / `lte` / `between`) in a `Popover`, or a
+  bottom `Drawer` on a phone. Nothing is applied until `Apply`; the active
+  filters are closable tags and `Filters (n)` counts the panel's, not the
+  search. **Sort by up to three columns**: Ant Design reports the sorted
+  columns in column order with the one just clicked last, which would turn
+  "Price, then Name" into "Name, then Price", so `sorters.ts` (`mergeSorters`)
+  keeps the order the user built them in. The order the page opens with (name)
+  is not the user's: clicking another column replaces it. A fourth key is
+  refused with a warning, and a line above the table names the order when
+  there are several.
+- The form is `fields.tsx` inside a `Form` that the create and the edit page
+  own. The values are text (`model.ts`: `FormValues`); `validate` repeats the
+  API's rules with the screen's sentences and `toWire` reads the form the way
+  the API holds it (trimmed, upper-cased SKUs, satang). The messages under the
+  fields are drawn from `validate` and from what the API said (`use-product-form.ts`),
+  not from Ant Design's `rules`: a message from the API is kept only while its
+  field still holds what was sent, and a submit clears them all. A new row of
+  `Form.List` has a `key` of its own, so an error for `variants.1.sku` lands on
+  the row that was sent second even if the rows were reordered since.
+- **Auto-save (`edit.tsx`) is not Refine's `useForm({ autoSave })`**: that is a
+  debounced `update` of the values it is given, with no limit of one request
+  in flight, no way to flush it, no look at whether the form is valid, and the
+  caller works out what changed and the `version`. The page does it on
+  `useUpdate`: 1.5 s after the last change, when the form is valid and
+  differs from the last saved product, it sends only what differs plus
+  `version` (the whole `variants` array, with ids, if any variant differs),
+  and takes the response as the new baseline. One save is in flight at a time;
+  a change that arrives meanwhile is sent after it, once, with the new
+  version. The same values that failed are not sent again by themselves:
+  `Retry`, or the next change, does. A saved new row takes the id the API gave
+  it (matched by SKU), or the next save would insert it again.
+  A 409 `record was changed by someone else` stops auto-saving until `Reload`;
+  a 409 `record is in use` (a variant with stock or orders) puts the removed
+  rows back and carries on; a 404 stops auto-saving too.
+- **Leaving**: `useLeaveGuard` sets Refine's `warnWhen` while the page has
+  unsaved changes or a save in flight, which `UnsavedChangesNotifier` (in
+  `App.tsx`) turns into a confirmation for in-app navigation and the browser's
+  own question for a reload or a closed tab. The create page goes to the new
+  product's page only once the guard is down.
+- In tests, the fake API (`src/test/fake-api.ts`) serves products with the
+  API's validation messages, set semantics for variants, version checks and
+  the 409s. The caret of an upper-cased SKU is not testable in jsdom.
+
 ## No third-party requests
 
 Refine sends usage telemetry to `telemetry.refine.dev` unless it is switched
@@ -247,7 +307,7 @@ instead.` comes from `ThemedSider` in `@refinedev/antd` 6.0.3, which renders
 
 ## Bundle size
 
-`pnpm build` produces one JavaScript chunk of 1,090 kB (348 kB gzip). It is not
+`pnpm build` produces one JavaScript chunk of 1,619 kB (507 kB gzip). It is not
 optimised yet; Vite warns about it.
 
 ## API types

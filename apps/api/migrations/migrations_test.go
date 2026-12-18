@@ -304,6 +304,10 @@ func TestOtherConstraints(t *testing.T) {
 		{"counter period too short", `insert into document_counters (branch_id, kind, period) values ($1, 'order', '26')`, []any{f.branch}, checkViolation},
 		{"counter period letters", `insert into document_counters (branch_id, kind, period) values ($1, 'order', 'ab12')`, []any{f.branch}, checkViolation},
 		{"counter period month 13", `insert into document_counters (branch_id, kind, period) values ($1, 'order', '2613')`, []any{f.branch}, checkViolation},
+		{"product price above the bound", `update products set price = 100000000000 where id = $1`, []any{f.product}, checkViolation},
+		{"product cost price above the bound", `update products set cost_price = 100000000000 where id = $1`, []any{f.product}, checkViolation},
+		{"variant price delta above the bound", `update product_variants set price_delta = 100000000000 where id = $1`, []any{f.variant}, checkViolation},
+		{"variant price delta below the bound", `update product_variants set price_delta = -100000000000 where id = $1`, []any{f.variant}, checkViolation},
 		{"counter period month 00", `insert into document_counters (branch_id, kind, period) values ($1, 'order', '2600')`, []any{f.branch}, checkViolation},
 	}
 	for _, c := range cases {
@@ -312,6 +316,15 @@ func TestOtherConstraints(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx, `insert into document_counters (branch_id, kind, period) values ($1, 'order', '2612')`, f.branch); err != nil {
 		t.Errorf("period 2612: %v", err)
+	}
+	// The bounds themselves are allowed.
+	if _, err := pool.Exec(ctx, `update products set price = 99999999999, cost_price = 99999999999 where id = $1`, f.product); err != nil {
+		t.Errorf("money at the bound: %v", err)
+	}
+	for _, d := range []int64{99999999999, -99999999999} {
+		if _, err := pool.Exec(ctx, `update product_variants set price_delta = $2 where id = $1`, f.variant, d); err != nil {
+			t.Errorf("price delta %d: %v", d, err)
+		}
 	}
 }
 

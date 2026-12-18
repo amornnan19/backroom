@@ -422,6 +422,104 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List products
+         * @description Page mode (`page`, `per_page`, `sort`, `filters`) answers `{data, total}`;
+         *     the default order is `name`. `ids` (many mode) answers `{data}` with
+         *     exactly those products, ordered by id, and takes no other list
+         *     parameter. A row has no variants, only `variant_count`. Sortable:
+         *     `sku`, `name`, `status`, `price`, `cost_price`, `category.name`,
+         *     `created_at`, `updated_at`. Filterable: those and `category.id`
+         *     (`eq`, `ne`, `in`, `nin`); `status` takes `eq`, `ne`, `in`, `nin`;
+         *     `price` and `cost_price` take the numeric operators on satang.
+         *     Cursor mode is not offered. Any signed-in staff member may call it for
+         *     now, and `cost_price` is returned to and filterable by every one of
+         *     them; roles and field-level permissions come later.
+         */
+        get: operations["listProducts"];
+        put?: never;
+        /**
+         * Create a product with its variants
+         * @description One transaction writes the product and every variant. `sku` (here and
+         *     on each variant) is trimmed, upper-cased and 1 to 64 characters of
+         *     letters, digits and hyphens that starts with a letter or digit; a
+         *     product SKU and a variant SKU are separate namespaces, and two variants
+         *     of one request cannot share a SKU (`is repeated` on the second).
+         *     `name` is 1 to 200 characters. `category_id` must name a category (422
+         *     `does not exist` otherwise). `status` defaults to `draft`. `price` and
+         *     `cost_price` (default 0) are integer satang, 0 to 99,999,999,999.
+         *     `variants` holds 1 to 50 items; a variant's `price_delta` (default 0)
+         *     is satang, at most 99,999,999,999 in absolute value, and `price +
+         *     price_delta` must not be negative. A variant item cannot carry an `id`
+         *     here. Field errors of an item are keyed `variants.<n>.<field>` with a
+         *     0-based `n`; a SKU that already exists is reported on the item that
+         *     collides.
+         */
+        post: operations["createProduct"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/products/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The product's id (uuid, the 36-character form). */
+                id: components["parameters"]["ProductId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one product with its variants
+         * @description The variants are ordered by SKU. A malformed id is a 404 too, since no
+         *     such record can exist.
+         */
+        get: operations["getProduct"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a draft product
+         * @description Takes no `version`. Only a product whose status is `draft` can be
+         *     deleted (409 `only draft products can be deleted` otherwise); its
+         *     variants go with it. A draft whose variants stock or an order refers to
+         *     is 409 `record is in use` and stays.
+         */
+        delete: operations["deleteProduct"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a product and, optionally, its variants
+         * @description A partial update: a field that is absent is unchanged, and none of
+         *     them can be `null`. `version` is required and must be the one the
+         *     client read; a stale one is 409 `record was changed by someone else`
+         *     and nothing is changed. The product's `version` and `updated_at` move
+         *     on every successful update, including one that changes only variants.
+         *     The same rules as `createProduct` apply to each field, including
+         *     `status`, which is an ordinary field here.
+         *
+         *     When `variants` is present it is the complete new set: an item with an
+         *     `id` updates that variant (an `id` of another product's variant, or one
+         *     repeated, is 422 on `variants.<n>.id`), an item without one is
+         *     inserted, and a variant that is absent is deleted. An item without
+         *     `price_delta` means 0. A variant that stock or an order refers to
+         *     cannot be deleted: 409 `record is in use`, and nothing is changed. The
+         *     price differences are checked against the price in effect after the
+         *     update (422 on `variants.<n>.price_delta`); lowering `price` alone below
+         *     a variant's negative difference is 422 on `price`.
+         */
+        patch: operations["updateProduct"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -687,6 +785,174 @@ export interface components {
              */
             version: number;
         };
+        ProductCategory: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        ProductListItem: {
+            /** Format: uuid */
+            id: string;
+            sku: string;
+            name: string;
+            /** @enum {string} */
+            status: "draft" | "active" | "archived";
+            /**
+             * Format: int64
+             * @description Satang (100 satang = 1 baht).
+             */
+            price: number;
+            /**
+             * Format: int64
+             * @description Satang. Returned to every signed-in staff member until field-level permissions arrive.
+             */
+            cost_price: number;
+            category: components["schemas"]["ProductCategory"];
+            /** Format: int32 */
+            variant_count: number;
+            /**
+             * Format: int32
+             * @description Send it back with `updateProduct`.
+             */
+            version: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ProductVariant: {
+            /** Format: uuid */
+            id: string;
+            sku: string;
+            name: string;
+            /**
+             * Format: int64
+             * @description Satang added to the product's price; negative for a cheaper variant.
+             */
+            price_delta: number;
+            /** Format: int32 */
+            version: number;
+        };
+        Product: {
+            /** Format: uuid */
+            id: string;
+            sku: string;
+            name: string;
+            /** @enum {string} */
+            status: "draft" | "active" | "archived";
+            /**
+             * Format: int64
+             * @description Satang (100 satang = 1 baht).
+             */
+            price: number;
+            /**
+             * Format: int64
+             * @description Satang. Returned to every signed-in staff member until field-level permissions arrive.
+             */
+            cost_price: number;
+            category: components["schemas"]["ProductCategory"];
+            /** Format: int32 */
+            variant_count: number;
+            /**
+             * Format: int32
+             * @description Send it back with `updateProduct`.
+             */
+            version: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description Ordered by SKU. */
+            variants: components["schemas"]["ProductVariant"][];
+        };
+        ProductResponse: {
+            data: components["schemas"]["Product"];
+        };
+        /** @description Page mode. */
+        ProductList: {
+            data: components["schemas"]["ProductListItem"][];
+            total: number;
+        };
+        /** @description Many mode (`ids`). */
+        ProductMany: {
+            data: components["schemas"]["ProductListItem"][];
+        };
+        ProductVariantInput: {
+            /**
+             * Format: uuid
+             * @description Only in `updateProduct`, the variant to update; absent means a new variant.
+             */
+            id?: string;
+            /** @description Required; trimmed and upper-cased; 1 to 64 characters of letters, digits and hyphens, starting with a letter or digit. */
+            sku: string;
+            /** @description Required, 1 to 200 characters after trimming. */
+            name: string;
+            /**
+             * Format: int64
+             * @description Satang added to the product's price, absolute value at most 99,999,999,999; defaults to 0.
+             */
+            price_delta?: number;
+        };
+        ProductCreate: {
+            /** @description Required; trimmed and upper-cased; 1 to 64 characters of letters, digits and hyphens, starting with a letter or digit. */
+            sku: string;
+            /** @description Required, 1 to 200 characters after trimming. */
+            name: string;
+            /**
+             * Format: uuid
+             * @description A category that exists.
+             */
+            category_id: string;
+            /**
+             * @description Defaults to `draft`.
+             * @enum {string}
+             */
+            status?: "draft" | "active" | "archived";
+            /**
+             * Format: int64
+             * @description Satang, 0 to 99,999,999,999.
+             */
+            price: number;
+            /**
+             * Format: int64
+             * @description Satang, 0 to 99,999,999,999; defaults to 0.
+             */
+            cost_price?: number;
+            variants: components["schemas"]["ProductVariantInput"][];
+        };
+        ProductUpdate: {
+            /**
+             * Format: int32
+             * @description The `version` the client read.
+             */
+            version: number;
+            /** @description As in `createProduct`; never `null`. */
+            sku?: string;
+            /** @description As in `createProduct`; never `null`. */
+            name?: string;
+            /**
+             * Format: uuid
+             * @description A category that exists; never `null`.
+             */
+            category_id?: string;
+            /**
+             * @description An ordinary field; never `null`.
+             * @enum {string}
+             */
+            status?: "draft" | "active" | "archived";
+            /**
+             * Format: int64
+             * @description Satang, 0 to 99,999,999,999; never `null`.
+             */
+            price?: number;
+            /**
+             * Format: int64
+             * @description Satang, 0 to 99,999,999,999; never `null`.
+             */
+            cost_price?: number;
+            /** @description The complete new set of variants; see the operation. */
+            variants?: components["schemas"]["ProductVariantInput"][];
+        };
     };
     responses: {
         /**
@@ -882,6 +1148,8 @@ export interface components {
         SupplierId: string;
         /** @description The category's id (uuid, the 36-character form). */
         CategoryId: string;
+        /** @description The product's id (uuid, the 36-character form). */
+        ProductId: string;
         /**
          * @description The active branch (uuid, the 36-character form). A branch the staff
          *     member does not belong to, or an inactive one, is 403; a missing or
@@ -1694,6 +1962,213 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CategoryResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listProducts: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Page number, from 1 (default 1), page mode only. `(page - 1) * per_page`
+                 *     above 100000 is a 422: page deeper through filters or the cursor.
+                 */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page, 1 to 100 (default 20). `0` is not allowed. */
+                per_page?: components["parameters"]["PerPage"];
+                /**
+                 * @description Page mode only. Comma-separated fields, `-` prefix for descending, for
+                 *     example `-created_at,name`. At most 3 keys, each sortable for the
+                 *     resource, no repeats. The id is always the last key, so pages never
+                 *     overlap.
+                 */
+                sort?: components["parameters"]["Sort"];
+                /**
+                 * @description The JSON of Refine's `CrudFilters` array, URL-encoded. At most 8192
+                 *     bytes, groups nested at most 3 deep, at most 20 conditions, string
+                 *     values at most 200 characters, `in`/`nin` lists of 1 to 100 items, no
+                 *     empty group, no keys other than `field`, `operator` and `value`. The top
+                 *     level is AND. Each resource declares which fields and operators it
+                 *     accepts; anything else is a 422 on `filters`.
+                 */
+                filters?: components["parameters"]["Filters"];
+                /**
+                 * @description Many mode (`getMany`): 1 to 100 comma-separated uuids, duplicates
+                 *     removed; no other list parameter. Rows come back ordered by id.
+                 */
+                ids?: components["parameters"]["Ids"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of products with the total, or the products asked for by `ids`. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductList"] | components["schemas"]["ProductMany"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            405: components["responses"]["MethodNotAllowed"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    createProduct: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductCreate"];
+            };
+        };
+        responses: {
+            /** @description The product as stored, with its variants. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            405: components["responses"]["MethodNotAllowed"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getProduct: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The product's id (uuid, the 36-character form). */
+                id: components["parameters"]["ProductId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The product. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    deleteProduct: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                /** @description The product's id (uuid, the 36-character form). */
+                id: components["parameters"]["ProductId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deleted product, with the variants it had. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    updateProduct: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                /** @description The product's id (uuid, the 36-character form). */
+                id: components["parameters"]["ProductId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductUpdate"];
+            };
+        };
+        responses: {
+            /** @description The product after the update, with its variants. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductResponse"];
                 };
             };
             400: components["responses"]["BadRequest"];

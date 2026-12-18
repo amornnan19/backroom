@@ -4,7 +4,8 @@ info:
   version: 0.1.0
   description: |
     The back office API. This document describes what the server serves today:
-    the health endpoints, `/api/v1/auth`, `/api/v1/suppliers` and `/api/v1/categories`. It is checked against the code by
+    the health endpoints, `/api/v1/auth`, `/api/v1/suppliers`, `/api/v1/categories` and
+    `/api/v1/products`. It is checked against the code by
     the tests in `internal/contract`; a route and its documentation land in the
     same change.
 
@@ -73,6 +74,8 @@ tags:
     description: Who the shop buys from. Not tied to a branch.
   - name: Categories
     description: The product category tree, up to 4 levels deep. Not tied to a branch.
+  - name: Products
+    description: What the shop sells, with its variants. Not tied to a branch.
 paths:
   /healthz:
     get:
@@ -930,6 +933,233 @@ paths:
           $ref: '#/components/responses/Validation'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/products:
+    get:
+      operationId: listProducts
+      summary: List products
+      description: |
+        Page mode (`page`, `per_page`, `sort`, `filters`) answers `{data, total}`;
+        the default order is `name`. `ids` (many mode) answers `{data}` with
+        exactly those products, ordered by id, and takes no other list
+        parameter. A row has no variants, only `variant_count`. Sortable:
+        `sku`, `name`, `status`, `price`, `cost_price`, `category.name`,
+        `created_at`, `updated_at`. Filterable: those and `category.id`
+        (`eq`, `ne`, `in`, `nin`); `status` takes `eq`, `ne`, `in`, `nin`;
+        `price` and `cost_price` take the numeric operators on satang.
+        Cursor mode is not offered. Any signed-in staff member may call it for
+        now, and `cost_price` is returned to and filterable by every one of
+        them; roles and field-level permissions come later.
+      tags: [Products]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Filters'
+        - $ref: '#/components/parameters/Ids'
+      responses:
+        '200':
+          description: A page of products with the total, or the products asked for by `ids`.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ProductList'
+                  - $ref: '#/components/schemas/ProductMany'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    post:
+      operationId: createProduct
+      summary: Create a product with its variants
+      description: |
+        One transaction writes the product and every variant. `sku` (here and
+        on each variant) is trimmed, upper-cased and 1 to 64 characters of
+        letters, digits and hyphens that starts with a letter or digit; a
+        product SKU and a variant SKU are separate namespaces, and two variants
+        of one request cannot share a SKU (`is repeated` on the second).
+        `name` is 1 to 200 characters. `category_id` must name a category (422
+        `does not exist` otherwise). `status` defaults to `draft`. `price` and
+        `cost_price` (default 0) are integer satang, 0 to 99,999,999,999.
+        `variants` holds 1 to 50 items; a variant's `price_delta` (default 0)
+        is satang, at most 99,999,999,999 in absolute value, and `price +
+        price_delta` must not be negative. A variant item cannot carry an `id`
+        here. Field errors of an item are keyed `variants.<n>.<field>` with a
+        0-based `n`; a SKU that already exists is reported on the item that
+        collides.
+      tags: [Products]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductCreate'
+      responses:
+        '201':
+          description: The product as stored, with its variants.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/products/{id}:
+    parameters:
+      - $ref: '#/components/parameters/ProductId'
+    get:
+      operationId: getProduct
+      summary: Get one product with its variants
+      description: |
+        The variants are ordered by SKU. A malformed id is a 404 too, since no
+        such record can exist.
+      tags: [Products]
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The product.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    patch:
+      operationId: updateProduct
+      summary: Update a product and, optionally, its variants
+      description: |
+        A partial update: a field that is absent is unchanged, and none of
+        them can be `null`. `version` is required and must be the one the
+        client read; a stale one is 409 `record was changed by someone else`
+        and nothing is changed. The product's `version` and `updated_at` move
+        on every successful update, including one that changes only variants.
+        The same rules as `createProduct` apply to each field, including
+        `status`, which is an ordinary field here.
+
+        When `variants` is present it is the complete new set: an item with an
+        `id` updates that variant (an `id` of another product's variant, or one
+        repeated, is 422 on `variants.<n>.id`), an item without one is
+        inserted, and a variant that is absent is deleted. An item without
+        `price_delta` means 0. A variant that stock or an order refers to
+        cannot be deleted: 409 `record is in use`, and nothing is changed. The
+        price differences are checked against the price in effect after the
+        update (422 on `variants.<n>.price_delta`); lowering `price` alone below
+        a variant's negative difference is 422 on `price`.
+      tags: [Products]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductUpdate'
+      responses:
+        '200':
+          description: The product after the update, with its variants.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    delete:
+      operationId: deleteProduct
+      summary: Delete a draft product
+      description: |
+        Takes no `version`. Only a product whose status is `draft` can be
+        deleted (409 `only draft products can be deleted` otherwise); its
+        variants go with it. A draft whose variants stock or an order refers to
+        is 409 `record is in use` and stays.
+      tags: [Products]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: The deleted product, with the variants it had.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 components:
   securitySchemes:
     sessionCookie:
@@ -1064,6 +1294,14 @@ components:
       in: path
       required: true
       description: The category's id (uuid, the 36-character form).
+      schema:
+        type: string
+        format: uuid
+    ProductId:
+      name: id
+      in: path
+      required: true
+      description: The product's id (uuid, the 36-character form).
       schema:
         type: string
         format: uuid
@@ -1711,3 +1949,242 @@ components:
           type: integer
           format: int32
           description: The `version` the client read.
+    ProductCategory:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+    ProductListItem:
+      type: object
+      additionalProperties: false
+      required: [id, sku, name, status, price, cost_price, category, variant_count, version, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        sku:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+          enum: [draft, active, archived]
+        price:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Satang (100 satang = 1 baht).
+        cost_price:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Satang. Returned to every signed-in staff member until field-level permissions arrive.
+        category:
+          $ref: '#/components/schemas/ProductCategory'
+        variant_count:
+          type: integer
+          format: int32
+          minimum: 0
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+          description: Send it back with `updateProduct`.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ProductVariant:
+      type: object
+      additionalProperties: false
+      required: [id, sku, name, price_delta, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        sku:
+          type: string
+        name:
+          type: string
+        price_delta:
+          type: integer
+          format: int64
+          description: Satang added to the product's price; negative for a cheaper variant.
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+    Product:
+      type: object
+      additionalProperties: false
+      required: [id, sku, name, status, price, cost_price, category, variant_count, version, created_at, updated_at, variants]
+      properties:
+        id:
+          type: string
+          format: uuid
+        sku:
+          type: string
+        name:
+          type: string
+        status:
+          type: string
+          enum: [draft, active, archived]
+        price:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Satang (100 satang = 1 baht).
+        cost_price:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Satang. Returned to every signed-in staff member until field-level permissions arrive.
+        category:
+          $ref: '#/components/schemas/ProductCategory'
+        variant_count:
+          type: integer
+          format: int32
+          minimum: 0
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+          description: Send it back with `updateProduct`.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        variants:
+          type: array
+          description: Ordered by SKU.
+          items:
+            $ref: '#/components/schemas/ProductVariant'
+    ProductResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Product'
+    ProductList:
+      description: Page mode.
+      type: object
+      additionalProperties: false
+      required: [data, total]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductListItem'
+        total:
+          type: integer
+          minimum: 0
+    ProductMany:
+      description: Many mode (`ids`).
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductListItem'
+    ProductVariantInput:
+      type: object
+      additionalProperties: false
+      required: [sku, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: "Only in `updateProduct`, the variant to update; absent means a new variant."
+        sku:
+          type: string
+          description: Required; trimmed and upper-cased; 1 to 64 characters of letters, digits and hyphens, starting with a letter or digit.
+        name:
+          type: string
+          description: Required, 1 to 200 characters after trimming.
+        price_delta:
+          type: integer
+          format: int64
+          description: Satang added to the product's price, absolute value at most 99,999,999,999; defaults to 0.
+    ProductCreate:
+      type: object
+      additionalProperties: false
+      required: [sku, name, category_id, price, variants]
+      properties:
+        sku:
+          type: string
+          description: Required; trimmed and upper-cased; 1 to 64 characters of letters, digits and hyphens, starting with a letter or digit.
+        name:
+          type: string
+          description: Required, 1 to 200 characters after trimming.
+        category_id:
+          type: string
+          format: uuid
+          description: A category that exists.
+        status:
+          type: string
+          enum: [draft, active, archived]
+          description: Defaults to `draft`.
+        price:
+          type: integer
+          format: int64
+          description: Satang, 0 to 99,999,999,999.
+        cost_price:
+          type: integer
+          format: int64
+          description: Satang, 0 to 99,999,999,999; defaults to 0.
+        variants:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: '#/components/schemas/ProductVariantInput'
+    ProductUpdate:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version:
+          type: integer
+          format: int32
+          description: The `version` the client read.
+        sku:
+          type: string
+          description: As in `createProduct`; never `null`.
+        name:
+          type: string
+          description: As in `createProduct`; never `null`.
+        category_id:
+          type: string
+          format: uuid
+          description: A category that exists; never `null`.
+        status:
+          type: string
+          enum: [draft, active, archived]
+          description: An ordinary field; never `null`.
+        price:
+          type: integer
+          format: int64
+          description: Satang, 0 to 99,999,999,999; never `null`.
+        cost_price:
+          type: integer
+          format: int64
+          description: Satang, 0 to 99,999,999,999; never `null`.
+        variants:
+          type: array
+          minItems: 1
+          maxItems: 50
+          description: The complete new set of variants; see the operation.
+          items:
+            $ref: '#/components/schemas/ProductVariantInput'

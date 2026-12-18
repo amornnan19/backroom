@@ -60,7 +60,7 @@ test: ## Run the API tests
 
 test-db: ## Run the API tests including the database tests (needs make db-up)
 	@test -n "$$DATABASE_URL" || { echo "DATABASE_URL is not set: run 'make env'"; exit 1; }
-	cd apps/api && TEST_DATABASE_URL="$$DATABASE_URL" REQUIRE_DB=1 go test -race -count=1 ./...
+	cd apps/api && TEST_DATABASE_URL="$$DATABASE_URL" REQUIRE_DB=1 go test -race -count=1 -p 4 ./...
 
 test-timing: ## Run the response-time comparisons alone and serially (needs make db-up)
 	@test -n "$$DATABASE_URL" || { echo "DATABASE_URL is not set: run 'make env'"; exit 1; }

@@ -12,6 +12,14 @@ repeat. The repository is public: no real credentials or personal data, and
   Database tests **skip** without a database, so `make check` proves nothing
   about the schema; run `make test-db` for anything that touches SQL.
 - `make generate` after changing `apps/api/queries/` or a migration.
+- If a test run takes minutes, `docker ps` hangs, or the container clock is
+  behind (`date -u` against `docker exec backroom-db-1 date -u`), the machine
+  slept in the middle of it: read `pmset -g log | grep -E "Entering Sleep|Wake
+  from"`. A Mac with its lid closed sleeps for about 16 minutes whenever a
+  heavy run heats it ("Dark Wake Thermal Emergency"); every process freezes,
+  and the Docker VM wakes with a stale clock, which fails the tests that
+  compare application time with database time. Restart the Docker VM to reset
+  the clock and run again. It is not a defect in the tests.
 - `make` reads `.env`, which wins over shell variables; override with
   `make target VAR=value`.
 
@@ -31,7 +39,8 @@ repeat. The repository is public: no real credentials or personal data, and
   version = $n`. Only when it affects 0 rows, look up `exists` in the same
   transaction with the same tenant filter, then `httpx.UpdateOutcome`. Never
   pre-check; never drop the tenant filter (another branch's record is a 404).
-- Status columns change only through the transition endpoints.
+- The status of an order or a purchase order changes only through its
+  transition endpoint. A product's status is an ordinary field.
 - Category tree changes (create, move, delete) take the categories advisory
   lock first, then row locks on `categories`; nothing else is locked in those
   transactions. `position` is a 0-based index among siblings and stays
@@ -130,3 +139,9 @@ repeat. The repository is public: no real credentials or personal data, and
   not in a tooltip: a touch user cannot hover.
 - While a change is pending, the controls that would start a conflicting one
   are disabled and show it; nothing the user does is discarded silently.
+- A page that turns on Refine's unsaved-changes warning turns it off as soon
+  as a request answers 401, before Refine navigates to the login page (its
+  push is otherwise swallowed by `window.confirm`); the page's 401 test
+  asserts that `window.confirm` was not called.
+- A value the server sent is never run through the form's validation to be
+  displayed: a stored record that fails the form's rules must still open.
