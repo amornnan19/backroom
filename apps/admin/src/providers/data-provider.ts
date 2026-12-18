@@ -75,6 +75,29 @@ function chunks<T>(items: T[], size: number): T[][] {
   return out;
 }
 
+// The abort signal Refine hands a query: `useList`, `useOne` and `useMany`
+// put the query context's `signal` into `meta` (`prepareQueryContext` in
+// @refinedev/core). TanStack aborts it when the query is superseded or has no
+// observer left, so passing it on cancels the request itself. Mutations get no
+// signal, and a write is never aborted.
+function signalOf(meta?: MetaQuery): AbortSignal | undefined {
+  const signal: unknown = meta?.["signal"];
+  return typeof signal === "object" && signal !== null && "aborted" in signal
+    ? (signal as AbortSignal)
+    : undefined;
+}
+
+// An id becomes one path segment. `.` and `..` would be resolved by the
+// browser (and by a proxy) into another path, and a slash or backslash would
+// start a new segment, so none of them is sent.
+function checkId(id: BaseKey): string {
+  const value = String(id);
+  if (value === "." || value === ".." || /[/\\]/.test(value)) {
+    throw fail("Invalid id.");
+  }
+  return value;
+}
+
 function resourcePath(resource: string, meta?: MetaQuery): string {
   const path = meta?.path;
   if (path === undefined) {
@@ -95,7 +118,7 @@ export function createDataProvider({
   function call<T>(
     method: Parameters<typeof request>[0],
     path: string,
-    options: { body?: unknown; query?: Query } = {},
+    options: { body?: unknown; query?: Query; signal?: AbortSignal } = {},
   ) {
     const headers = getHeaders?.();
     return request<T>(method, `${base}${path}`, {
@@ -105,7 +128,7 @@ export function createDataProvider({
   }
 
   function itemPath(resource: string, id: BaseKey, meta?: MetaQuery): string {
-    return `${resourcePath(resource, meta)}/${encodeURIComponent(String(id))}`;
+    return `${resourcePath(resource, meta)}/${encodeURIComponent(checkId(id))}`;
   }
 
   // Runs the chunks in sequence. When one fails after others were applied, the
@@ -142,6 +165,7 @@ export function createDataProvider({
       const path = resourcePath(resource, meta);
       const filtersJson = filtersParam(filters);
       const sort = sortParam(sorters);
+      const signal = signalOf(meta);
 
       if (pagingOff(pagination?.mode)) {
         const rows: BaseRecord[] = [];
@@ -153,6 +177,7 @@ export function createDataProvider({
               sort,
               filters: filtersJson,
             },
+            ...(signal ? { signal } : {}),
           });
           if (body.total > maxAllRows) {
             throw fail(`Too many rows to load at once (limit ${maxAllRows}).`);
@@ -171,14 +196,17 @@ export function createDataProvider({
           sort,
           filters: filtersJson,
         },
+        ...(signal ? { signal } : {}),
       });
       return { data: body.data as never, total: body.total };
     },
 
     async getOne({ resource, id, meta }) {
+      const signal = signalOf(meta);
       const body = await call<ItemEnvelope>(
         "GET",
         itemPath(resource, id, meta),
+        signal ? { signal } : {},
       );
       return { data: body.data as never };
     },
@@ -186,9 +214,11 @@ export function createDataProvider({
     async getMany({ resource, ids, meta }) {
       const path = resourcePath(resource, meta);
       const unique = [...new Set(ids.map(String))];
+      const signal = signalOf(meta);
       const rows = await inChunks(unique, manyChunk, async (chunk) => {
         const body = await call<ManyEnvelope>("GET", path, {
           query: { ids: chunk.join(",") },
+          ...(signal ? { signal } : {}),
         });
         return body.data;
       });
@@ -256,7 +286,8 @@ export function createDataProvider({
     },
 
     // Caller headers are not forwarded; `getHeaders` is the one way to add some.
-    async custom({ url, method, payload, query, filters, sorters }) {
+    async custom({ url, method, payload, query, filters, sorters, meta }) {
+      const signal = signalOf(meta);
       const verb = method.toUpperCase();
       if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(verb)) {
         throw fail(`Unsupported method ${method}.`);
@@ -292,6 +323,7 @@ export function createDataProvider({
           query: params,
           ...(payload !== undefined ? { body: payload } : {}),
           ...(getHeaders ? { headers: getHeaders() } : {}),
+          ...(signal ? { signal } : {}),
         },
       );
       return { data: (body?.data ?? body) as never };
@@ -318,6 +350,7 @@ export function createCursorDataProvider(
     async getList({ resource, pagination, filters, meta }) {
       const page: unknown = pagination?.currentPage;
       const path = resourcePath(resource, meta);
+      const signal = signalOf(meta);
       const body = await request<CursorListEnvelope>("GET", `${base}${path}`, {
         query: {
           cursor: typeof page === "string" ? page : "",
@@ -325,6 +358,7 @@ export function createCursorDataProvider(
           filters: filtersParam(filters),
         },
         ...(getHeaders ? { headers: getHeaders() } : {}),
+        ...(signal ? { signal } : {}),
       });
       return {
         data: body.data as never,

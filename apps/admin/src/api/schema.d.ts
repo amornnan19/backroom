@@ -216,6 +216,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/suppliers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List suppliers
+         * @description Page mode (`page`, `per_page`, `sort`, `filters`) answers `{data, total}`;
+         *     the default order is `name`. `ids` (many mode) answers `{data}` with
+         *     exactly those suppliers, ordered by id, and takes no other list
+         *     parameter. Sortable: `name`, `email`, `created_at`, `updated_at`.
+         *     Filterable (text operators, and the numeric ones for the times):
+         *     `name`, `phone`, `email`, `created_at`, `updated_at`. Cursor mode is not
+         *     offered. Any signed-in staff member may call it for now; roles come with
+         *     the permissions work.
+         */
+        get: operations["listSuppliers"];
+        put?: never;
+        /**
+         * Create a supplier
+         * @description `name` is required, 1 to 200 characters after trimming. `phone` is
+         *     optional, at most 50 characters of digits, spaces and `+ - ( )`, with
+         *     at least one digit; `email` is optional, at most 254 characters, one `@` with text on both
+         *     sides and no spaces, stored lower-cased. A blank or `null` phone or
+         *     email is stored as `null`. A control character (U+0000 to U+001F,
+         *     U+007F) in any of the three is refused as `contains an invalid
+         *     character`.
+         */
+        post: operations["createSupplier"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/suppliers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The supplier's id (uuid, the 36-character form). */
+                id: components["parameters"]["SupplierId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one supplier
+         * @description A malformed id is a 404 too, since no such record can exist.
+         */
+        get: operations["getSupplier"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a supplier
+         * @description Takes no `version`. A supplier that a purchase order refers to is 409
+         *     `record is in use` and stays.
+         */
+        delete: operations["deleteSupplier"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a supplier
+         * @description A partial update: a field that is absent is unchanged, `null` for
+         *     `phone` or `email` clears it, and `name` can be neither `null` nor
+         *     empty. `version` is required and must be the one the client read; a
+         *     stale one is 409 `record was changed by someone else` and nothing is
+         *     changed. The response carries the new `version`. The same rules as
+         *     `createSupplier` apply to each field.
+         */
+        patch: operations["updateSupplier"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -336,6 +410,55 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        Supplier: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            phone: string | null;
+            email: string | null;
+            /**
+             * Format: int32
+             * @description Send it back with `updateSupplier`.
+             */
+            version: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SupplierResponse: {
+            data: components["schemas"]["Supplier"];
+        };
+        /** @description Page mode. */
+        SupplierList: {
+            data: components["schemas"]["Supplier"][];
+            total: number;
+        };
+        /** @description Many mode (`ids`). */
+        SupplierMany: {
+            data: components["schemas"]["Supplier"][];
+        };
+        SupplierCreate: {
+            /** @description Required, 1 to 200 characters after trimming. */
+            name: string;
+            /** @description At most 50 characters of digits, spaces and `+ - ( )`, with at least one digit; blank is stored as `null`. */
+            phone?: string | null;
+            /** @description At most 254 characters, one `@`, no spaces; stored lower-cased; blank is stored as `null`. */
+            email?: string | null;
+        };
+        SupplierUpdate: {
+            /**
+             * Format: int32
+             * @description The `version` the client read.
+             */
+            version: number;
+            /** @description 1 to 200 characters after trimming; never `null`. */
+            name?: string;
+            /** @description `null` or blank clears it. */
+            phone?: string | null;
+            /** @description `null` or blank clears it. */
+            email?: string | null;
+        };
     };
     responses: {
         /**
@@ -435,7 +558,7 @@ export interface components {
         };
         /**
          * @description A stale `version`, an illegal status change, a duplicate or a record in
-         *     use. Not returned by any route yet.
+         *     use.
          */
         Conflict: {
             headers: {
@@ -469,8 +592,9 @@ export interface components {
         };
         /**
          * @description `/readyz`: the database does not answer. Elsewhere: no password-hashing
-         *     slot became free in time (`server busy`); try again after `Retry-After`
-         *     seconds.
+         *     slot became free in time, or a database statement ran past the
+         *     15-second statement timeout (`server busy`); try again after
+         *     `Retry-After` seconds.
          */
         ServiceUnavailable: {
             headers: {
@@ -526,6 +650,8 @@ export interface components {
          *     presented.
          */
         CsrfToken: string;
+        /** @description The supplier's id (uuid, the 36-character form). */
+        SupplierId: string;
         /**
          * @description The active branch (uuid, the 36-character form). A branch the staff
          *     member does not belong to, or an inactive one, is 403; a missing or
@@ -865,6 +991,213 @@ export interface operations {
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["Validation"];
             429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listSuppliers: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Page number, from 1 (default 1), page mode only. `(page - 1) * per_page`
+                 *     above 100000 is a 422: page deeper through filters or the cursor.
+                 */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page, 1 to 100 (default 20). `0` is not allowed. */
+                per_page?: components["parameters"]["PerPage"];
+                /**
+                 * @description Page mode only. Comma-separated fields, `-` prefix for descending, for
+                 *     example `-created_at,name`. At most 3 keys, each sortable for the
+                 *     resource, no repeats. The id is always the last key, so pages never
+                 *     overlap.
+                 */
+                sort?: components["parameters"]["Sort"];
+                /**
+                 * @description The JSON of Refine's `CrudFilters` array, URL-encoded. At most 8192
+                 *     bytes, groups nested at most 3 deep, at most 20 conditions, string
+                 *     values at most 200 characters, `in`/`nin` lists of 1 to 100 items, no
+                 *     empty group, no keys other than `field`, `operator` and `value`. The top
+                 *     level is AND. Each resource declares which fields and operators it
+                 *     accepts; anything else is a 422 on `filters`.
+                 */
+                filters?: components["parameters"]["Filters"];
+                /**
+                 * @description Many mode (`getMany`): 1 to 100 comma-separated uuids, duplicates
+                 *     removed; no other list parameter. Rows come back ordered by id.
+                 */
+                ids?: components["parameters"]["Ids"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of suppliers with the total, or the suppliers asked for by `ids`. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierList"] | components["schemas"]["SupplierMany"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            405: components["responses"]["MethodNotAllowed"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    createSupplier: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupplierCreate"];
+            };
+        };
+        responses: {
+            /** @description The supplier as stored. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            405: components["responses"]["MethodNotAllowed"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getSupplier: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The supplier's id (uuid, the 36-character form). */
+                id: components["parameters"]["SupplierId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The supplier. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    deleteSupplier: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                /** @description The supplier's id (uuid, the 36-character form). */
+                id: components["parameters"]["SupplierId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deleted supplier. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    updateSupplier: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                /** @description The supplier's id (uuid, the 36-character form). */
+                id: components["parameters"]["SupplierId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupplierUpdate"];
+            };
+        };
+        responses: {
+            /** @description The supplier after the update. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupplierResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Validation"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };

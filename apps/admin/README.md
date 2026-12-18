@@ -92,10 +92,82 @@ To try it:
 
 ## Deliberately missing
 
-- Data provider (issue #13), permissions and branch switching (#20 to #22),
-  invitations (#24).
+- Permissions and branch switching (#20 to #22), invitations (#24).
 - i18n (copy is English for now).
-- Resources other than the dashboard.
+- Resources other than suppliers.
+
+## Suppliers (the pattern for the next resources)
+
+`/suppliers` (`src/pages/suppliers/`) is the first resource and the one to
+copy.
+
+- `list.tsx`: `useTable` from `@refinedev/antd` with `syncWithLocation` (sort,
+  search and page are in the URL), 20 rows a page, and a search box that is the
+  hook's own search form, submitted 300 ms after typing stops. A failed load is
+  an inline `Alert` with Retry above the rows that last loaded
+  (`errorNotification: false`, `retry: false`; TanStack drops the data of a
+  query key that fails, so the page keeps the last answer itself). A page past
+  the end (an old link, or the last row of the last page deleted) goes to the
+  last page. With no supplier at all the search box (kept mounted, hidden: the
+  hook fills it) and the table give way to one empty state with one `New
+supplier` button.
+- Below 576 px (`Grid.useBreakpoint`) the table becomes cards: name, `tel:` and
+  `mailto:` links, `Updated`, and `Edit` / `Delete` buttons with text, 40 px
+  tall. A `Sort by` select drives the same sorters as the table headers, and
+  the pager is Ant Design's simple one. In tests `window.innerWidth` is the
+  width (`src/test/setup.ts` answers `matchMedia` from it; 1440 by default).
+- `form-drawer.tsx`: `useSupplierDrawer("create")` wraps `useDrawerForm`,
+  which has one action per instance. The edit drawer is
+  `EditSupplierDrawer`, mounted only while a supplier was chosen (an edit
+  `useForm` without an id logs a warning) and unmounted when its closing
+  animation ends. Save is `pessimistic`; an edit sends only the changed
+  fields and `version`; a 409 shows an `Alert` at the top of the drawer
+  (`Reload` refills the form and refreshes the list); closing a form with
+  changes asks `Discard changes?` (the hook's own `window.confirm` is off) and
+  a tab close or reload asks the browser's own question (`beforeunload`).
+  Server field errors are shown as sentences on their fields
+  (`disableServerSideValidation`); Ant Design validates only fields with
+  `rules`, so the page clears a field's error when it changes and every
+  field's before each submit. Name takes focus when the drawer opens, and
+  Enter saves (not while an input method is composing).
+- Delete is Refine's `undoable` mode with a 5-second window, shown **in the
+  row**: the row stays where it is, dimmed, with `Deleting…` under the name
+  and `Undo` in place of its buttons. Refine's own notification cannot be
+  used: Ant Design pauses a notification while the pointer is on it, so
+  `Undo` could still be clicked after Refine had sent the request, and the
+  row came back although the server had deleted it. Passing `onCancel` makes
+  Refine's countdown silent and hands over `cancelMutation`; the page drops it
+  and the Undo button 500 ms before the window ends and shows a spinner until
+  the request settles, so an undo cannot reach a request that has left.
+  Refine's cache edit removes the row at once; the page keeps its own copy of
+  a pending row and puts it back where it was (`withPending`). Several rows
+  can wait at once. Leaving the page during the window does **not** cancel
+  the deletion: Refine owns the timer, and the notification `Deleted “name”.`
+  still appears.
+- Mutations pass `invalidates: []` and refresh the list themselves on
+  success. Refine refetches every active query after a sign-out, so a 401 that
+  also invalidated the list would end in a second sign-out, which drops the
+  `to` the first one carried. `authProvider.onError` ignores a 401 once the
+  login page already says the session ended, for the same reason.
+- **A session ending empties the query cache.** `App.tsx` creates the
+  `QueryClient` (with the two defaults Refine would have added:
+  `refetchOnWindowFocus: false` and `keepPreviousData`) and registers it with
+  the auth provider, which removes every query under `["data"]` (Refine keys
+  data queries `["data", <provider>, <resource>, <action>, ...]`) in `logout`,
+  in `check` on a 401 and in `onError` on a 401. A query that held rows and
+  then failed with 401 keeps its error, and Refine's `useList` reports it again
+  from an effect when the page next mounts, which signed the user straight out
+  after signing in; and the next user must not see the previous user's rows.
+- The data provider passes the abort signal Refine puts in `meta.signal` to
+  `fetch` (reads only), so a superseded query is cancelled, and it refuses an
+  id of `.`, `..` or one holding `/` or `\` before sending anything.
+- The edit drawer reads the record again (`gcTime: 0`), so its `version` is
+  the server's, not the list's.
+- Inline SVG icons are in `src/icons.tsx` (`@ant-design/icons` is not a
+  dependency).
+- In tests antd gives every dialog the id `test-id`, so a drawer is found by
+  its title text, not by `getByRole("dialog", { name })`, which would match
+  nothing and pass an absence check for the wrong reason.
 
 ## No third-party requests
 

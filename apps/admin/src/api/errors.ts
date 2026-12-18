@@ -50,3 +50,23 @@ export function fieldMessage(
   const first = Array.isArray(messages) ? messages[0] : messages;
   return typeof first === "string" ? sentence(first) : undefined;
 }
+
+// What to tell the user about a request that failed in a way the screen has no
+// wording of its own for: the API's message for a 403, one sentence for a
+// throttle, a busy server or no answer at all, and `fallback` for the rest. A
+// 401 never gets here: it ends the session (see the auth provider's `onError`).
+export function failureMessage(error: RequestError, fallback: string): string {
+  if (error.statusCode === 403) {
+    return sentence(error.message);
+  }
+  if (error.statusCode === 429) {
+    return tooManyRequests(error.retryAfter);
+  }
+  if (error.statusCode === 503) {
+    return "The server is busy. Try again in a moment.";
+  }
+  if (isUnreachable(error)) {
+    return unreachableText;
+  }
+  return fallback;
+}
