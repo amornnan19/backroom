@@ -1,4 +1,5 @@
 import type { AuthProvider, CheckResponse } from "@refinedev/core";
+import type { QueryClient } from "@tanstack/react-query";
 import * as authApi from "../api/auth";
 import {
   fieldMessage,
@@ -25,6 +26,23 @@ export function resetSession() {
   identity = undefined;
   inflight = undefined;
   clearCsrfToken();
+}
+
+// The query cache of the running app (`App.tsx` registers it). Refine keeps
+// every data query under ["data", <provider>, <resource>, <action>, ...]
+// (`keys().data()` in @refinedev/core), so one prefix covers all resources.
+let dataCache: QueryClient | undefined;
+
+export function registerDataCache(client: QueryClient | undefined) {
+  dataCache = client;
+}
+
+// Forget every row the signed-in user was shown. A query that holds data and
+// then fails with 401 keeps that error, and Refine's `useList` reports it
+// again from an effect when the page next mounts, which would end the next
+// session at once; and the next user must not see this user's rows.
+function dropCachedData() {
+  dataCache?.removeQueries({ queryKey: ["data"] });
 }
 
 function remember(me: Me): Me {
@@ -191,6 +209,7 @@ export const authProvider = {
       // The session is forgotten here whether or not the server heard us.
     }
     resetSession();
+    dropCachedData();
     return { success: true, redirectTo: "/login" };
   },
 
@@ -202,6 +221,7 @@ export const authProvider = {
       const failure = asRequestError(error);
       if (failure.statusCode === 401) {
         resetSession();
+        dropCachedData();
         return { authenticated: false, redirectTo: "/login", logout: true };
       }
       return {
@@ -216,6 +236,17 @@ export const authProvider = {
 
   async onError(error: unknown) {
     if (isRequestError(error) && error.statusCode === 401) {
+      // After a sign-out Refine refetches every query on screen, and each
+      // answers 401 too. One that arrives once the login page already says the
+      // session ended has nothing to add, and a second redirect would drop
+      // the `to` the first one carried.
+      if (
+        window.location.pathname === "/login" &&
+        currentQuery("reason") === "expired"
+      ) {
+        return {};
+      }
+      dropCachedData();
       // Back to where the user was once they sign in again.
       const here = safePath(
         `${window.location.pathname}${window.location.search}`,

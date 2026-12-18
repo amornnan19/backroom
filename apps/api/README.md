@@ -2,8 +2,9 @@
 
 Go API for the back office app. This is the skeleton: configuration, logging,
 a PostgreSQL pool, health endpoints, graceful shutdown, the database schema
-(migrations and sqlc) and session authentication (`/api/v1/auth`). The
-resource routes come in later issues.
+(migrations and sqlc), session authentication (`/api/v1/auth`) and the first
+resource, suppliers (`/api/v1/suppliers`). The other resources come in later
+issues.
 
 See [docs/spec.md](../../docs/spec.md): section 3 (stack), section 4 (domain
 model and rules), section 5 (API conventions), section 9 (tests).
@@ -270,6 +271,39 @@ A successful login logs the staff id; a failed one logs only the request id and
 the address. Emails, passwords, tokens, cookies, hashes and reset links are never
 logged (the development `log` mailer's link is the one exception).
 
+## Suppliers (`internal/suppliers`)
+
+The first resource, written plainly so the next ones can copy it. Suppliers are
+global (no branch). All routes are built with `(*auth.Handler).Authenticated`,
+so every one needs a session and the unsafe ones the CSRF token. **There is no
+permission check yet**: any signed-in staff member may use them, until roles
+arrive with the permissions work (`TODO(#21)` at the registration site).
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /suppliers` | 200 `{data, total}` in page mode, default order `name`; `?ids=` answers `{data}`. Sortable: `name`, `email`, `created_at`, `updated_at`. Filterable: those and `phone`. No cursor mode. |
+| `GET /suppliers/{id}` | 200 `{data}`; 404 when missing, and for an id that is not a canonical uuid (checked before any SQL). |
+| `POST /suppliers` | 201 `{data}`. |
+| `PATCH /suppliers/{id}` | 200 `{data}`. A partial update with a required `version`; a stale one is 409 `record was changed by someone else`. |
+| `DELETE /suppliers/{id}` | 200 `{data}` (the deleted row), no `version`. A supplier a purchase order refers to is 409 `record is in use`. |
+
+`data` is `id`, `name`, `phone` and `email` (strings or `null`), `version`,
+`created_at` and `updated_at`. Validation (422, after trimming): `name`
+required, at most 200 characters; `phone` at most 50 characters of digits,
+spaces and `+ - ( )`, with at least one digit; `email` at most 254 characters with one `@`, text on both
+sides and no white space, stored lower-cased. A blank phone or email is stored
+as `null`. A control character (U+0000 to U+001F, U+007F) in `name`, `phone`
+or `email` is `contains an invalid character`. In a `PATCH`, an absent field is unchanged and `null` clears `phone`
+or `email`; `name` cannot be cleared.
+
+## Database timeout
+
+`database.Open` sets `statement_timeout` to 15 seconds on every connection, so
+an expensive filter cannot hold a connection indefinitely. The cancelled
+statement (SQLSTATE `57014`) is answered 503 `server busy` with `Retry-After:
+5`, and logged at warn level, also when a handler wrapped it in
+`httpx.Internal`.
+
 ## Shutdown
 
 `SIGINT` or `SIGTERM` stops accepting connections and waits up to
@@ -302,6 +336,7 @@ Every error response has one shape, the one Refine's `HttpError` understands:
 | `23503` foreign key, `23514` check | 422 `Validation failed`, no fields (422 on a field through `MapConstraint`) |
 | `23502` not null | 422 on the column, message `is required`, and a warn log: API validation missed the field. API field names equal column names by convention |
 | `23001` restrict violation | 409 `record is in use` |
+| `57014` statement timeout | 503 `server busy` with `Retry-After: 5`, and a warn log |
 | `40001`, `40P01` | 409 `please retry` |
 | request cancelled by the client | 499 `client closed request`, debug log |
 | anything else | 500 `internal server error` |
@@ -332,9 +367,8 @@ collects field messages (`Add`, `Check`, `Required`) and `Err()` returns the
 
 `httpx.UpdateOutcome(rows, exists)` turns the row count of a versioned UPDATE
 into nil, 409 (stale version) or 404; more than one row, or a negative count,
-is a 500. No resource has an update endpoint yet, so the "stale version returns
-409" rule is proven at the helper level here and end to end by the first
-update endpoint.
+is a 500. `PATCH /suppliers/{id}` is the first update endpoint, and its tests
+prove the "stale version returns 409" rule end to end.
 
 ### Rules for handler authors
 
@@ -360,7 +394,7 @@ templates; a client never names a column or an operator in SQL, it picks one
 from the allowlist by exact lookup, and every client value is a bound
 parameter. Nothing formats a client string into SQL.
 
-There is no route yet: handlers arrive with the resources.
+`GET /api/v1/suppliers` is the first list endpoint (page and `ids` modes).
 
 ### Parameters
 

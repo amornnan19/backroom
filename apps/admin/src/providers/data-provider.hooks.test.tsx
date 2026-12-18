@@ -6,6 +6,7 @@ import {
   type HttpError,
 } from "@refinedev/core";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiError, json } from "../test/fake-api";
 import { createCursorDataProvider, createDataProvider } from "./data-provider";
@@ -123,5 +124,61 @@ describe("with Refine's hooks", () => {
       "/api/v1/stock-movements?cursor=&per_page=2",
       "/api/v1/stock-movements?cursor=c1&per_page=2",
     ]);
+  });
+
+  // Refine passes the query's abort signal in `meta`, the provider hands it
+  // to fetch, and TanStack drops the AbortError of a request it cancelled: no
+  // error reaches the notification provider or the screen.
+  it("cancels a superseded list request without reporting an error", async () => {
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit = {}) => {
+        const page = new URL(url, "http://x").searchParams.get("page");
+        if (page === "1") {
+          signals.push(init.signal!);
+          // Never answers; ends only when it is aborted.
+          return new Promise<Response>((_resolve, reject) => {
+            init.signal!.addEventListener("abort", () =>
+              reject(new DOMException("aborted", "AbortError")),
+            );
+          });
+        }
+        return json(200, { data: [{ id: "b", name: "Page two" }], total: 2 });
+      }),
+    );
+    const open = vi.fn();
+    function Probe() {
+      const [page, setPage] = useState(1);
+      const { result, query } = useList({
+        resource: "products",
+        pagination: { currentPage: page, pageSize: 1 },
+      });
+      return (
+        <>
+          <button onClick={() => setPage(2)}>next</button>
+          <p>{result.data?.map((r) => r["name"]).join(",")}</p>
+          <p>{query.isError ? "failed" : "ok"}</p>
+        </>
+      );
+    }
+    render(
+      <Refine
+        dataProvider={dataProvider}
+        notificationProvider={{ open, close: vi.fn() }}
+        resources={[{ name: "products" }]}
+        options={{ disableTelemetry: true }}
+      >
+        <Probe />
+      </Refine>,
+    );
+    await waitFor(() => expect(signals).toHaveLength(1));
+
+    fireEvent.click(screen.getByText("next"));
+
+    expect(await screen.findByText("Page two")).toBeInTheDocument();
+    expect(signals[0]!.aborted).toBe(true);
+    expect(screen.getByText("ok")).toBeInTheDocument();
+    expect(open).not.toHaveBeenCalled();
   });
 });

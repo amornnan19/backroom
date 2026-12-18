@@ -263,11 +263,115 @@ describe("getList", () => {
 
 describe("getOne", () => {
   it("encodes the id and unwraps data", async () => {
-    const seen = fakeFetch(() => json(200, { data: { id: "a/b?c" } }));
-    const result = await list.getOne({ resource: "products", id: "a/b?c" });
+    const seen = fakeFetch(() => json(200, { data: { id: "a b?c" } }));
+    const result = await list.getOne({ resource: "products", id: "a b?c" });
     expect(seen[0]!.method).toBe("GET");
-    expect(seen[0]!.path).toBe("/api/v1/products/a%2Fb%3Fc");
-    expect(result).toEqual({ data: { id: "a/b?c" } });
+    expect(seen[0]!.path).toBe("/api/v1/products/a%20b%3Fc");
+    expect(result).toEqual({ data: { id: "a b?c" } });
+  });
+
+  // An id is one path segment: `.` and `..` would be resolved into another
+  // path, a slash or backslash would start a new segment.
+  it.each([".", "..", "a/b", "a\\b", "../x", "/"])(
+    "refuses the id %j with a 400 before any request",
+    async (id) => {
+      const seen = fakeFetch(() => json(200, { data: {} }));
+      const calls = [
+        () => list.getOne({ resource: "products", id }),
+        () => list.update({ resource: "products", id, variables: {} }),
+        () => list.deleteOne({ resource: "products", id }),
+      ];
+      for (const call of calls) {
+        expect(await failure(call())).toMatchObject({ statusCode: 400 });
+      }
+      expect(seen).toHaveLength(0);
+    },
+  );
+
+  it("sends an id that merely contains dots", async () => {
+    const seen = fakeFetch(() => json(200, { data: {} }));
+    await list.getOne({ resource: "products", id: "..a" });
+    expect(seen[0]!.path).toBe("/api/v1/products/..a");
+  });
+});
+
+describe("the abort signal", () => {
+  // The init of each fetch, to see the signal that reached it.
+  function fetchInits() {
+    const inits: RequestInit[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: string, init: RequestInit = {}) => {
+        inits.push(init);
+        return json(200, { data: [], total: 0 });
+      }),
+    );
+    return inits;
+  }
+
+  it("reaches fetch from a list, a record and many records", async () => {
+    const inits = fetchInits();
+    const { signal } = new AbortController();
+
+    await list.getList({ resource: "products", meta: { signal } });
+    await list.getOne({ resource: "products", id: "a", meta: { signal } });
+    await list.getMany({ resource: "products", ids: ["a"], meta: { signal } });
+
+    expect(inits).toHaveLength(3);
+    for (const init of inits) {
+      expect(init.signal).toBe(signal);
+    }
+  });
+
+  it("reaches fetch from the cursor provider too", async () => {
+    const inits = fetchInits();
+    const { signal } = new AbortController();
+
+    await createCursorDataProvider().getList({
+      resource: "stock-movements",
+      meta: { signal },
+    });
+
+    expect(inits[0]!.signal).toBe(signal);
+  });
+
+  it("is not sent with a write", async () => {
+    const inits = fetchInits();
+    const { signal } = new AbortController();
+
+    await list.update({
+      resource: "products",
+      id: "a",
+      variables: {},
+      meta: { signal },
+    });
+
+    expect(inits[0]!.signal).toBeUndefined();
+  });
+
+  it("makes an aborted request reject with the AbortError, not a network error", async () => {
+    const controller = new AbortController();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_input: string, init: RequestInit = {}) =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener("abort", () =>
+              reject(new DOMException("aborted", "AbortError")),
+            );
+          }),
+      ),
+    );
+
+    const pending = failure(
+      list.getList({
+        resource: "products",
+        meta: { signal: controller.signal },
+      }),
+    );
+    controller.abort();
+
+    expect(await pending).toMatchObject({ name: "AbortError" });
   });
 });
 

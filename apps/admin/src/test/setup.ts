@@ -6,16 +6,37 @@ afterEach(() => {
   cleanup();
 });
 
-// jsdom has no matchMedia; Ant Design's responsive hooks call it.
-if (!window.matchMedia) {
-  window.matchMedia = (query: string): MediaQueryList => ({
-    matches: false,
-    media: query,
-    onchange: null,
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    addListener: () => {},
-    removeListener: () => {},
-    dispatchEvent: () => false,
-  });
+// Ant Design's responsive hooks call matchMedia, and jsdom's own does not
+// follow the window's width. This one answers `min-width` and `max-width`
+// queries from `window.innerWidth`, which is 1440 for every test unless it
+// sets another (the phone layout is below 576 px).
+const desktopWidth = 1440;
+
+function matches(query: string): boolean {
+  const terms = [...query.matchAll(/\((min|max)-width:\s*([\d.]+)px\)/g)];
+  // Any other query (motion, colour scheme, hover) does not match, as before.
+  return (
+    terms.length > 0 &&
+    terms.every(([, kind, px]) =>
+      kind === "min"
+        ? window.innerWidth >= Number(px)
+        : window.innerWidth <= Number(px),
+    )
+  );
 }
+
+window.matchMedia = (query: string): MediaQueryList => ({
+  matches: matches(query),
+  media: query,
+  onchange: null,
+  addEventListener: () => {},
+  removeEventListener: () => {},
+  addListener: () => {},
+  removeListener: () => {},
+  dispatchEvent: () => false,
+});
+
+window.innerWidth = desktopWidth;
+afterEach(() => {
+  window.innerWidth = desktopWidth;
+});

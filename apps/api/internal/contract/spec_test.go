@@ -24,6 +24,7 @@ import (
 	"github.com/amornnan19/backroom/apps/api/internal/httpserver"
 	"github.com/amornnan19/backroom/apps/api/internal/httpx"
 	"github.com/amornnan19/backroom/apps/api/internal/mailer"
+	"github.com/amornnan19/backroom/apps/api/internal/suppliers"
 )
 
 func init() {
@@ -78,7 +79,7 @@ func unreachablePool(t *testing.T) *pgxpool.Pool {
 
 func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
-// server is the real router: httpserver.Build with the auth routes, as
+// server is the real router: httpserver.Build with the auth and suppliers routes, as
 // cmd/api builds it.
 type server struct {
 	*httptest.Server
@@ -90,7 +91,11 @@ func newServer(t *testing.T, pool *pgxpool.Pool, mail mailer.Mailer) *server {
 	log := quietLog()
 	h := auth.New(pool, log, mail, auth.Options{PublicURL: "http://localhost:5173"})
 	t.Cleanup(func() { _ = h.Close(context.Background()) })
-	srv, routes := httpserver.Build(config.Config{}, log, pool, h.Register)
+	sup := suppliers.New(pool, log)
+	srv, routes := httpserver.Build(config.Config{}, log, pool, func(r *httpx.Router) {
+		h.Register(r)
+		sup.Register(r, h.Authenticated)
+	})
 	ts := httptest.NewServer(srv.Handler)
 	t.Cleanup(ts.Close)
 	return &server{Server: ts, routes: routes}

@@ -1,0 +1,48 @@
+// Drawn here because `@ant-design/icons` is not a dependency of this app. Each
+// icon is on a 16 by 16 grid and takes the text colour. A filled icon is one
+// path; an outline icon is strokes of 1.5 on the same grid, like Ant Design's
+// outlined family.
+export function Icon({ path, outline }: { path: string; outline?: boolean }) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      viewBox="0 0 16 16"
+      width="1em"
+      height="1em"
+      {...(outline
+        ? {
+            fill: "none",
+            stroke: "currentColor",
+            strokeWidth: 1.5,
+            strokeLinecap: "round" as const,
+            strokeLinejoin: "round" as const,
+          }
+        : { fill: "currentColor", fillRule: "evenodd" as const })}
+    >
+      <path d={path} />
+    </svg>
+  );
+}
+
+export const userPath =
+  "M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm0 1.5c-2.7 0-5 1.4-5 3.2V14h10v-1.3c0-1.8-2.3-3.200-5-3.200Z";
+export const caretPath = "M4 6l4 4 4-4-1-1-3 3-3-3z";
+export const plusPath =
+  "M7.25 2.5h1.5v4.75h4.75v1.5H8.75v4.75h-1.5V8.75H2.5v-1.5h4.75z";
+export const searchPath =
+  "M6.75 1.5a5.25 5.25 0 0 1 4.1 8.54l3.6 3.6-1.06 1.06-3.6-3.6A5.25 5.25 0 1 1 6.75 1.5Zm0 1.5a3.75 3.75 0 1 0 0 7.5 3.75 3.75 0 0 0 0-7.5Z";
+
+// Outline icons (stroke 1.5).
+export const editPath =
+  "M2.75 13.25l.6-3.1 7.3-7.3a1.4 1.4 0 0 1 2 0l.5.5a1.4 1.4 0 0 1 0 2l-7.3 7.3-3.1.6ZM9.25 4.25l2.5 2.5";
+export const deletePath =
+  "M2.5 4h11M6 4V2.5h4V4M3.75 4l.6 8.9a1 1 0 0 0 1 .85h5.3a1 1 0 0 0 1-.85l.6-8.9M6.5 7v4M9.5 7v4";
+export const gridPath =
+  "M2.5 2.5h4.5v4.5H2.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5H2.5zM9 9h4.5v4.5H9z";
+export const truckPath =
+  "M1.5 3.75h8v7h-8zM9.5 6.5h2.6l2.4 2.5v1.75h-5M3 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0ZM10 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0Z";
+
+// The sider's icons, as Refine's resource `meta.icon` wants them.
+export const dashboardIcon = <Icon path={gridPath} outline />;
+export const supplierIcon = <Icon path={truckPath} outline />;

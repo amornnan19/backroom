@@ -285,6 +285,13 @@ describe("authProvider", () => {
       });
     });
 
+    it("does nothing once the login page already says the session ended", async () => {
+      setLocation("/login?reason=expired&to=%2Fsuppliers");
+      await expect(
+        authProvider.onError({ statusCode: 401, message: "x" }),
+      ).resolves.toEqual({});
+    });
+
     it("keeps the session on 403", async () => {
       await expect(
         authProvider.onError({ statusCode: 403, message: "x" }),

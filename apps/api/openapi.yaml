@@ -4,7 +4,7 @@ info:
   version: 0.1.0
   description: |
     The back office API. This document describes what the server serves today:
-    the health endpoints and `/api/v1/auth`. It is checked against the code by
+    the health endpoints, `/api/v1/auth` and `/api/v1/suppliers`. It is checked against the code by
     the tests in `internal/contract`; a route and its documentation land in the
     same change.
 
@@ -38,9 +38,9 @@ info:
 
     ## Conventions for resource endpoints
 
-    No resource route exists yet; the issue that adds each resource adds its
-    paths and reuses the components defined here. The conventions, from
-    `docs/spec.md` section 5:
+    `/api/v1/suppliers` is the first resource; the issue that adds each next
+    resource adds its paths and reuses the components defined here. The
+    conventions, from `docs/spec.md` section 5:
 
     | Call | Request | Response |
     |---|---|---|
@@ -69,6 +69,8 @@ tags:
     description: Liveness and readiness probes.
   - name: Auth
     description: Staff sign-in, the session cookie, profile and password.
+  - name: Suppliers
+    description: Who the shop buys from. Not tied to a branch.
 paths:
   /healthz:
     get:
@@ -433,6 +435,208 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/suppliers:
+    get:
+      operationId: listSuppliers
+      summary: List suppliers
+      description: |
+        Page mode (`page`, `per_page`, `sort`, `filters`) answers `{data, total}`;
+        the default order is `name`. `ids` (many mode) answers `{data}` with
+        exactly those suppliers, ordered by id, and takes no other list
+        parameter. Sortable: `name`, `email`, `created_at`, `updated_at`.
+        Filterable (text operators, and the numeric ones for the times):
+        `name`, `phone`, `email`, `created_at`, `updated_at`. Cursor mode is not
+        offered. Any signed-in staff member may call it for now; roles come with
+        the permissions work.
+      tags: [Suppliers]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Filters'
+        - $ref: '#/components/parameters/Ids'
+      responses:
+        '200':
+          description: A page of suppliers with the total, or the suppliers asked for by `ids`.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/SupplierList'
+                  - $ref: '#/components/schemas/SupplierMany'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    post:
+      operationId: createSupplier
+      summary: Create a supplier
+      description: |
+        `name` is required, 1 to 200 characters after trimming. `phone` is
+        optional, at most 50 characters of digits, spaces and `+ - ( )`, with
+        at least one digit; `email` is optional, at most 254 characters, one `@` with text on both
+        sides and no spaces, stored lower-cased. A blank or `null` phone or
+        email is stored as `null`. A control character (U+0000 to U+001F,
+        U+007F) in any of the three is refused as `contains an invalid
+        character`.
+      tags: [Suppliers]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupplierCreate'
+      responses:
+        '201':
+          description: The supplier as stored.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/suppliers/{id}:
+    parameters:
+      - $ref: '#/components/parameters/SupplierId'
+    get:
+      operationId: getSupplier
+      summary: Get one supplier
+      description: A malformed id is a 404 too, since no such record can exist.
+      tags: [Suppliers]
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The supplier.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    patch:
+      operationId: updateSupplier
+      summary: Update a supplier
+      description: |
+        A partial update: a field that is absent is unchanged, `null` for
+        `phone` or `email` clears it, and `name` can be neither `null` nor
+        empty. `version` is required and must be the one the client read; a
+        stale one is 409 `record was changed by someone else` and nothing is
+        changed. The response carries the new `version`. The same rules as
+        `createSupplier` apply to each field.
+      tags: [Suppliers]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupplierUpdate'
+      responses:
+        '200':
+          description: The supplier after the update.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    delete:
+      operationId: deleteSupplier
+      summary: Delete a supplier
+      description: |
+        Takes no `version`. A supplier that a purchase order refers to is 409
+        `record is in use` and stays.
+      tags: [Suppliers]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: The deleted supplier.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupplierResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 components:
   securitySchemes:
     sessionCookie:
@@ -554,6 +758,14 @@ components:
         presented.
       schema:
         type: string
+    SupplierId:
+      name: id
+      in: path
+      required: true
+      description: The supplier's id (uuid, the 36-character form).
+      schema:
+        type: string
+        format: uuid
     BranchId:
       name: X-Branch-Id
       in: header
@@ -657,7 +869,7 @@ components:
     Conflict:
       description: |
         A stale `version`, an illegal status change, a duplicate or a record in
-        use. Not returned by any route yet.
+        use.
       headers:
         X-Request-Id:
           $ref: '#/components/headers/RequestId'
@@ -688,8 +900,9 @@ components:
     ServiceUnavailable:
       description: |
         `/readyz`: the database does not answer. Elsewhere: no password-hashing
-        slot became free in time (`server busy`); try again after `Retry-After`
-        seconds.
+        slot became free in time, or a database statement ran past the
+        15-second statement timeout (`server busy`); try again after
+        `Retry-After` seconds.
       headers:
         X-Request-Id:
           $ref: '#/components/headers/RequestId'
@@ -956,3 +1169,96 @@ components:
         data:
           type: object
           additionalProperties: true
+    Supplier:
+      type: object
+      additionalProperties: false
+      required: [id, name, phone, email, version, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        phone:
+          type: string
+          nullable: true
+        email:
+          type: string
+          nullable: true
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+          description: Send it back with `updateSupplier`.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    SupplierResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Supplier'
+    SupplierList:
+      description: Page mode.
+      type: object
+      additionalProperties: false
+      required: [data, total]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Supplier'
+        total:
+          type: integer
+          minimum: 0
+    SupplierMany:
+      description: Many mode (`ids`).
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Supplier'
+    SupplierCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: Required, 1 to 200 characters after trimming.
+        phone:
+          type: string
+          nullable: true
+          description: At most 50 characters of digits, spaces and `+ - ( )`, with at least one digit; blank is stored as `null`.
+        email:
+          type: string
+          nullable: true
+          description: At most 254 characters, one `@`, no spaces; stored lower-cased; blank is stored as `null`.
+    SupplierUpdate:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version:
+          type: integer
+          format: int32
+          description: The `version` the client read.
+        name:
+          type: string
+          description: 1 to 200 characters after trimming; never `null`.
+        phone:
+          type: string
+          nullable: true
+          description: '`null` or blank clears it.'
+        email:
+          type: string
+          nullable: true
+          description: '`null` or blank clears it.'

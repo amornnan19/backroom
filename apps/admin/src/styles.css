@@ -81,3 +81,78 @@ button:focus-visible,
   align-items: center;
   min-height: 32px;
 }
+
+/* Sortable column headers take focus: the ring the buttons have, drawn over
+   the neighbouring cells. */
+.ant-table-wrapper
+  .ant-table-thead
+  > tr
+  > th.ant-table-column-has-sorters:focus-visible {
+  outline: 4px solid rgba(22, 119, 255, 0.35);
+  outline-offset: -2px;
+  z-index: 1;
+}
+
+/* A phone number is one unit: the column takes the width it needs. */
+.backroom-nowrap {
+  white-space: nowrap;
+}
+
+/* A row being deleted stays where it is, dimmed, until the request settles.
+   Its actions cell holds Undo (or a spinner) and is not dimmed. */
+.ant-table-wrapper .backroom-pending > td:not(.backroom-actions) {
+  opacity: 0.55;
+}
+
+/* The phone layout of the list: one card a supplier. */
+.backroom-sort {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.backroom-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.backroom-card-details {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.backroom-card-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.backroom-pending-card .ant-card-head,
+.backroom-pending-card .backroom-card-details {
+  opacity: 0.55;
+}
+
+.backroom-touch {
+  min-height: 40px;
+  min-width: 40px;
+}
+
+.backroom-card-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+/* "Deleting…" sits on the name's line, so a pending row keeps its height. */
+.backroom-deleting {
+  margin-left: 8px;
+}

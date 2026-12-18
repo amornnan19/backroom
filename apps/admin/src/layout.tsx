@@ -4,26 +4,7 @@ import { Button, Dropdown, Layout, Skeleton, theme } from "antd";
 import { useState, type ComponentProps } from "react";
 import { Link } from "react-router";
 import type { Me } from "./api";
-
-// Drawn here because `@ant-design/icons` is not a dependency of this app.
-function Icon({ path }: { path: string }) {
-  return (
-    <svg
-      aria-hidden="true"
-      focusable="false"
-      viewBox="0 0 16 16"
-      width="1em"
-      height="1em"
-      fill="currentColor"
-    >
-      <path d={path} />
-    </svg>
-  );
-}
-
-const userPath =
-  "M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm0 1.5c-2.7 0-5 1.4-5 3.2V14h10v-1.3c0-1.8-2.3-3.200-5-3.200Z";
-const caretPath = "M4 6l4 4 4-4-1-1-3 3-3-3z";
+import { caretPath, Icon, userPath } from "./icons";
 
 // The header holds the user menu on the right. At narrow widths the sider's
 // menu button is placed inside it, on the left.

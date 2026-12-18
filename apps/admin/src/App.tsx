@@ -8,7 +8,9 @@ import {
 import routerProvider, {
   UnsavedChangesNotifier,
 } from "@refinedev/react-router";
+import { keepPreviousData, QueryClient } from "@tanstack/react-query";
 import { App as AntdApp, ConfigProvider } from "antd";
+import { useEffect, useState } from "react";
 import { BrowserRouter, Outlet, Route, Routes } from "react-router";
 import "@ant-design/v5-patch-for-react-19";
 import "@refinedev/antd/dist/reset.css";
@@ -19,7 +21,9 @@ import { ForgotPasswordPage } from "./pages/auth/forgot-password";
 import { LoginPage } from "./pages/auth/login";
 import { ResetPasswordPage } from "./pages/auth/reset-password";
 import { ProfilePage } from "./pages/profile";
-import { authProvider } from "./providers/auth-provider";
+import { dashboardIcon, supplierIcon } from "./icons";
+import { SupplierListPage } from "./pages/suppliers/list";
+import { authProvider, registerDataCache } from "./providers/auth-provider";
 import {
   createCursorDataProvider,
   createDataProvider,
@@ -31,7 +35,27 @@ const dataProvider = {
   cursor: createCursorDataProvider(),
 };
 
+// Refine builds its own client unless given one, and then adds these two
+// defaults; a client passed in has to carry them. The auth provider needs the
+// client to empty the cache when a session ends.
+function createQueryClient() {
+  return new QueryClient({
+    defaultOptions: {
+      queries: {
+        refetchOnWindowFocus: false,
+        placeholderData: keepPreviousData,
+      },
+    },
+  });
+}
+
 export default function App() {
+  const [queryClient] = useState(createQueryClient);
+  useEffect(() => {
+    registerDataCache(queryClient);
+    return () => registerDataCache(undefined);
+  }, [queryClient]);
+
   return (
     <BrowserRouter>
       <ConfigProvider theme={RefineThemes.Blue}>
@@ -42,12 +66,22 @@ export default function App() {
             dataProvider={dataProvider}
             notificationProvider={useNotificationProvider}
             resources={[
-              { name: "dashboard", list: "/", meta: { label: "Dashboard" } },
+              {
+                name: "dashboard",
+                list: "/",
+                meta: { label: "Dashboard", icon: dashboardIcon },
+              },
+              {
+                name: "suppliers",
+                list: "/suppliers",
+                meta: { label: "Suppliers", icon: supplierIcon },
+              },
             ]}
             options={{
               syncWithLocation: true,
               warnWhenUnsavedChanges: true,
               disableTelemetry: true,
+              reactQuery: { clientConfig: queryClient },
               title: { text: "Backroom", icon: null },
             }}
           >
@@ -62,6 +96,7 @@ export default function App() {
                 }
               >
                 <Route index element={<DashboardPage />} />
+                <Route path="/suppliers" element={<SupplierListPage />} />
                 <Route path="/profile" element={<ProfilePage />} />
                 <Route path="*" element={<ErrorComponent />} />
               </Route>
