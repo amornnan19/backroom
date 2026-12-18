@@ -20,6 +20,16 @@ import { LoginPage } from "./pages/auth/login";
 import { ResetPasswordPage } from "./pages/auth/reset-password";
 import { ProfilePage } from "./pages/profile";
 import { authProvider } from "./providers/auth-provider";
+import {
+  createCursorDataProvider,
+  createDataProvider,
+} from "./providers/data-provider";
+
+// Created once: Refine compares the provider by identity.
+const dataProvider = {
+  default: createDataProvider(),
+  cursor: createCursorDataProvider(),
+};
 
 export default function App() {
   return (
@@ -29,6 +39,7 @@ export default function App() {
           <Refine
             routerProvider={routerProvider}
             authProvider={authProvider}
+            dataProvider={dataProvider}
             notificationProvider={useNotificationProvider}
             resources={[
               { name: "dashboard", list: "/", meta: { label: "Dashboard" } },

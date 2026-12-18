@@ -14,9 +14,15 @@ type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 type Options = {
   body?: unknown;
+  // Extra request headers (for example the active branch). A name the request
+  // sets itself (`Accept`, `Content-Type`, `X-CSRF-Token`) is never taken from
+  // here, whatever its case.
+  headers?: Record<string, string>;
   query?: Record<string, string | number | boolean | undefined>;
   signal?: AbortSignal;
 };
+
+const ownHeaders = new Set(["accept", "content-type", "x-csrf-token"]);
 
 const unsafeMethods = new Set<Method>(["POST", "PUT", "PATCH", "DELETE"]);
 
@@ -104,14 +110,20 @@ async function toError(response: Response): Promise<RequestError> {
 export async function request<T>(
   method: Method,
   path: string,
-  { body, query, signal }: Options = {},
+  { body, headers: extra, query, signal }: Options = {},
 ): Promise<T> {
   // Only a path on this origin: a stray absolute URL would carry the CSRF
   // token (and the cookie, for the same site) somewhere else.
   if (!/^\/(?![/\\])/.test(path)) {
     throw new Error("request: path must start with a single /");
   }
-  const headers: Record<string, string> = { Accept: "application/json" };
+  const headers: Record<string, string> = {};
+  for (const [name, value] of Object.entries(extra ?? {})) {
+    if (!ownHeaders.has(name.toLowerCase())) {
+      headers[name] = value;
+    }
+  }
+  headers["Accept"] = "application/json";
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
   }
