@@ -32,6 +32,10 @@ repeat. The repository is public: no real credentials or personal data, and
   transaction with the same tenant filter, then `httpx.UpdateOutcome`. Never
   pre-check; never drop the tenant filter (another branch's record is a 404).
 - Status columns change only through the transition endpoints.
+- Category tree changes (create, move, delete) take the categories advisory
+  lock first, then row locks on `categories`; nothing else is locked in those
+  transactions. `position` is a 0-based index among siblings and stays
+  contiguous.
 
 ## HTTP handlers
 
@@ -115,3 +119,14 @@ repeat. The repository is public: no real credentials or personal data, and
   them; an empty page past the end moves to the last page.
 - Passing our own `QueryClient` to Refine drops the defaults Refine sets on
   its own client; they are set again in `App.tsx`.
+- A test that drives an Ant Design component by calling its callback
+  directly (`onDrop`, `onSelect`, …) feeds it only argument shapes the real
+  component produces, written down from its source. For drag and drop, also
+  drive one drop of each shape in a real browser with real pointer
+  coordinates and compare the request with the indicator that was shown.
+- Never stop keyboard event propagation on a `Dropdown` or `Popover`
+  trigger: rc-dropdown handles Tab and Escape on `window`.
+- A disabled control says why inside itself (a second line in a menu item),
+  not in a tooltip: a touch user cannot hover.
+- While a change is pending, the controls that would start a conflicting one
+  are disabled and show it; nothing the user does is discarded silently.
