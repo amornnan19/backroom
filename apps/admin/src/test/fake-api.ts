@@ -177,6 +177,7 @@ export function seedProducts(): Product[] {
     price,
     cost_price: cost,
     category: { id: category, name: "" },
+    image: null,
     variant_count: variants.length,
     version: 1,
     created_at: `2026-12-0${n}T08:00:00Z`,
@@ -343,6 +344,8 @@ export function installFakeApi({ signedIn = false } = {}) {
     productCounts: seedProductCounts(),
     products: seedProducts(),
     variantsInUse: seedVariantsInUse(),
+    // The uploads the API holds, by id.
+    uploads: new Map<string, { mime: string; size: number }>(),
   };
   const calls: Call[] = [];
   const overrides = new Map<string, Handler>();
@@ -767,6 +770,65 @@ export function installFakeApi({ signedIn = false } = {}) {
     return apiError(405, "method not allowed");
   };
 
+  // The uploads endpoints as the API serves them (apps/api/internal/uploads):
+  // a multipart `file` part becomes an upload, and its content can be read
+  // back. The real API decides the type from the bytes; the fake has only the
+  // part's declared type, so a test names the type it wants to be found.
+  const uploadsApi = (call: Call): Response | undefined => {
+    const url = new URL(call.path, "http://fake.test");
+    const match = /^\/api\/v1\/uploads(?:\/([^/]+)\/content)?$/.exec(
+      url.pathname,
+    );
+    if (!match) {
+      return undefined;
+    }
+    if (!state.signedIn) {
+      return apiError(401, "authentication required");
+    }
+    if (match[1] === undefined) {
+      if (call.method !== "POST") {
+        return apiError(405, "method not allowed");
+      }
+      if (!csrfOk(call)) {
+        return apiError(403, "invalid csrf token");
+      }
+      const file =
+        call.body instanceof FormData ? call.body.get("file") : undefined;
+      if (!(file instanceof Blob) || file.size === 0) {
+        return apiError(422, "Validation failed", { file: ["is required"] });
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        return apiError(422, "Validation failed", { file: ["is too large"] });
+      }
+      if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+        return apiError(422, "Validation failed", {
+          file: ["must be a JPEG, PNG or WebP image"],
+        });
+      }
+      const id = `0194a8f0-0000-7000-8000-0000000004${(state.uploads.size + 1).toString(16).padStart(2, "0")}`;
+      state.uploads.set(id, { mime: file.type, size: file.size });
+      return json(201, {
+        data: {
+          id,
+          mime: file.type,
+          size: file.size,
+          url: `/api/v1/uploads/${id}/content`,
+          created_at: new Date().toISOString(),
+        },
+      });
+    }
+    if (call.method !== "GET") {
+      return apiError(405, "method not allowed");
+    }
+    const upload = state.uploads.get(match[1]);
+    return upload
+      ? new Response(new Uint8Array([0]), {
+          status: 200,
+          headers: { "Content-Type": upload.mime },
+        })
+      : apiError(404, "not found");
+  };
+
   // The products endpoints as the API serves them (apps/api/internal/products):
   // list with the filters and sorts the screen uses, `ids`, a single product
   // with its variants, create and a partial versioned update with the same
@@ -793,6 +855,7 @@ export function installFakeApi({ signedIn = false } = {}) {
     // A product as the API writes it, with its category's name.
     const present = (row: Product): Product => ({
       ...row,
+      image: row.image,
       category: { id: row.category.id, name: categoryName(row.category.id) },
       variant_count: row.variants.length,
       variants: [...row.variants].sort((a, b) => a.sku.localeCompare(b.sku)),
@@ -805,6 +868,25 @@ export function installFakeApi({ signedIn = false } = {}) {
     const uuid =
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
     const maxMoney = 99_999_999_999;
+    // `image_upload_id` of a body: the image it names, `null` for none, and
+    // an error the way the API words it.
+    const imageOf = (
+      value: unknown,
+      errors: Record<string, string[]>,
+    ): Product["image"] | undefined => {
+      if (value === null || value === undefined) {
+        return null;
+      }
+      if (typeof value !== "string" || !uuid.test(value)) {
+        errors["image_upload_id"] = ["is not valid"];
+        return undefined;
+      }
+      if (!state.uploads.has(value)) {
+        errors["image_upload_id"] = ["does not exist"];
+        return undefined;
+      }
+      return { id: value, url: `/api/v1/uploads/${value}/content` };
+    };
 
     type Condition = { field: string; operator: string; value: unknown };
     type Group = { operator: string; value: (Condition | Group)[] };
@@ -1074,6 +1156,7 @@ export function installFakeApi({ signedIn = false } = {}) {
       const price = moneyOf(body["price"], "price", errors);
       const cost = moneyOf(body["cost_price"] ?? 0, "cost_price", errors);
       const items = itemsOf(body["variants"], errors, false);
+      const image = imageOf(body["image_upload_id"], errors);
       if (
         typeof body["price"] === "number" &&
         price <= maxMoney &&
@@ -1104,6 +1187,7 @@ export function installFakeApi({ signedIn = false } = {}) {
         price,
         cost_price: cost,
         category: { id: categoryId, name: "" },
+        image: image ?? null,
         variant_count: items.length,
         version: 1,
         created_at: now,
@@ -1172,6 +1256,12 @@ export function installFakeApi({ signedIn = false } = {}) {
           } else {
             changes[field] = moneyOf(body[field], field, errors);
           }
+        }
+      }
+      if ("image_upload_id" in body) {
+        const image = imageOf(body["image_upload_id"], errors);
+        if (image !== undefined) {
+          changes.image = image;
         }
       }
       const items =
@@ -1293,7 +1383,12 @@ export function installFakeApi({ signedIn = false } = {}) {
       method,
       path: input,
       headers: new Headers(init.headers),
-      body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+      body:
+        typeof init.body === "string"
+          ? JSON.parse(init.body)
+          : init.body instanceof FormData
+            ? init.body
+            : undefined,
     };
     calls.push(call);
     const key = `${method} ${input}`;
@@ -1311,6 +1406,7 @@ export function installFakeApi({ signedIn = false } = {}) {
     return (
       suppliersApi(call) ??
       categoriesApi(call) ??
+      uploadsApi(call) ??
       productsApi(call) ??
       apiError(404, "not found")
     );

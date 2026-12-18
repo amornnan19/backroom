@@ -279,6 +279,37 @@ formats satang as `฿1,290.00` (`formatBaht`) or as an input's text
   `App.tsx`) turns into a confirmation for in-app navigation and the browser's
   own question for a reload or a closed tab. The create page goes to the new
   product's page only once the guard is down.
+- **The image** (`image-field.tsx`, first in Details) is an Ant Design
+  `Upload` (`picture-card`, `maxCount` 1) whose `customRequest` calls
+  `upload(path, file)` in `src/api/http.ts`: a `FormData` with one `file` part
+  and the CSRF header, no `Content-Type` of its own (the browser writes the
+  boundary), errors mapped like `request`'s; it is still the only caller of
+  `fetch`. The form holds `image` (`{id, url}`); the wire value is
+  `image_upload_id`, `null` to remove (a `PATCH` sends only the key that
+  changed). A file of another type, or over 5 MB, is refused in the browser
+  and nothing is sent; the API's 422 on `file` is worded the same way, any
+  other failure is `The image could not be uploaded.`, and a network failure
+  offers `Retry` for the same file. All of it is shown inline, under the field.
+  While a file is on its way `Create product` is disabled (with its reason on a
+  second line) and the edit page does not auto-save (`Uploading image…`).
+  rc-upload makes its trigger a button (so Tab reaches it) only with
+  `hasControlInside={false}`, and opens the file dialog on Enter only, so the
+  field handles Space itself. A 401 from the upload drops the page's leave guard
+  and then hands the error to Refine (`useOnError`), like a failed save. With
+  an image shown there are two 40 px icon buttons beside it, `Replace image`
+  (opens the same file dialog) and `Remove image`. A replacement keeps the old
+  thumbnail, dimmed, under `Uploading…`, and the field's value changes only
+  when the upload succeeds, so the edit page saves one `PATCH` with the new id
+  and the old image is never cleared in between; if it fails or is refused the
+  old image stays with the message under it. `Cancel` in the uploading tile
+  aborts the request and leaves the value alone. After a success focus goes to
+  `Replace image`; after a failure or a refusal (not a 401) it goes back to the
+  control that started the upload, the card or `Replace image`. When the image
+  file cannot be loaded the tile shows a placeholder and `Image not
+available` (and the list a block like a product without an image), with
+  Replace and Remove still there. A removed item stays in Ant Design's list while it animates out, up to 2 s where
+  no animation event comes (jsdom): tests wait for it. The list shows the image
+  as a 40 by 40 thumbnail before the name, a neutral block when there is none.
 - In tests, the fake API (`src/test/fake-api.ts`) serves products with the
   API's validation messages, set semantics for variants, version checks and
   the 409s. The caret of an upper-cased SKU is not testable in jsdom.

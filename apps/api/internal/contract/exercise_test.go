@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
@@ -69,6 +70,9 @@ type call struct {
 	// alt are statuses also accepted besides want (a throttle that may or may
 	// not have tripped yet).
 	alt []int
+	// trickle, when set, sends the body half at once and the rest after this
+	// long, so a server with a short read deadline gives up on it.
+	trickle time.Duration
 }
 
 // orStatus accepts any of the statuses; the first is reported as wanted.
@@ -141,6 +145,17 @@ func (x *exerciser) do(c call) result {
 	x.t.Helper()
 	label := c.method + " " + c.path
 	req := x.newRequest(c)
+	if c.trickle > 0 {
+		whole, _ := io.ReadAll(req.Body)
+		pr, pw := io.Pipe()
+		go func() {
+			_, _ = pw.Write(whole[:len(whole)/2])
+			time.Sleep(c.trickle)
+			_, err := pw.Write(whole[len(whole)/2:])
+			_ = pw.CloseWithError(err)
+		}()
+		req.Body = pr
+	}
 	res, err := x.client.Do(req)
 	if err != nil {
 		x.t.Fatalf("%s: %v", label, err)

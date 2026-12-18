@@ -23,6 +23,9 @@ export default defineConfig({
     outDir: "dist",
   },
   test: {
+    // Longer than the 5 s that `waitFor` is given (src/test/setup.ts): a test
+    // that timed out first kept running into the next test's document.
+    testTimeout: 15000,
     environment: "jsdom",
     globals: true,
     server: { deps: { inline: [/@refinedev\//] } },

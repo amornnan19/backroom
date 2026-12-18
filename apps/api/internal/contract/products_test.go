@@ -82,9 +82,13 @@ func TestProductsResponsesMatchDocument(t *testing.T) {
 	x.do(call{method: "PUT", path: item, body: "{}", session: session, header: hdr, want: 405})
 	x.do(call{method: "PUT", path: productsBase, body: "{}", session: session, header: hdr, want: 405})
 
+	// An image to attach.
+	uploaded := x.do(call{method: "POST", path: uploadsBase, body: pngMultipart(t), contentType: multipartType, session: session, header: hdr, want: 201})
+	image, _ := uploaded.data()["id"].(string)
+
 	// create
 	newBody := map[string]any{
-		"sku": "contract-1", "name": "Contract Product", "category_id": contractCat, "price": 12900,
+		"sku": "contract-1", "name": "Contract Product", "category_id": contractCat, "price": 12900, "image_upload_id": image,
 		"variants": []map[string]any{{"sku": "contract-1-a", "name": "Contract A"}, {"sku": "contract-1-b", "name": "Contract B", "price_delta": 500}},
 	}
 	x.do(call{method: "POST", path: productsBase, body: newBody, want: 401})
@@ -94,6 +98,11 @@ func TestProductsResponsesMatchDocument(t *testing.T) {
 	if created.data()["sku"] != "CONTRACT-1" {
 		t.Errorf("created %v", created.data())
 	}
+	if img, _ := created.data()["image"].(map[string]any); img["id"] != image {
+		t.Errorf("created image %v", created.data()["image"])
+	}
+	x.do(call{method: "POST", path: productsBase, body: map[string]any{"sku": "contract-2", "name": "No Image", "category_id": contractCat, "price": 1,
+		"image_upload_id": noProduct, "variants": []map[string]any{{"sku": "contract-2-a", "name": "A"}}}, session: session, header: hdr, want: 422})
 	x.do(call{method: "POST", path: productsBase, body: map[string]any{"zzz_unknown_field": 1}, session: session, header: hdr, want: 400, invalid: true})
 	x.do(call{method: "POST", path: productsBase, body: `{"x":"` + strings.Repeat("a", 1<<20) + `"}`, session: session, header: hdr, want: 413, invalid: true})
 	x.do(call{method: "POST", path: productsBase, body: "{}", contentType: "text/plain", session: session, header: hdr, want: 415, invalid: true})
@@ -108,6 +117,14 @@ func TestProductsResponsesMatchDocument(t *testing.T) {
 		t.Errorf("updated %v", updated.data())
 	}
 	x.do(call{method: "PATCH", path: item, body: patch, session: session, header: hdr, want: 409})
+	withImage := x.do(call{method: "PATCH", path: item, body: map[string]any{"version": 2, "image_upload_id": image}, session: session, header: hdr, want: 200})
+	if img, _ := withImage.data()["image"].(map[string]any); img["id"] != image {
+		t.Errorf("updated image %v", withImage.data()["image"])
+	}
+	removed := x.do(call{method: "PATCH", path: item, body: map[string]any{"version": 3, "image_upload_id": nil}, session: session, header: hdr, want: 200})
+	if removed.data()["image"] != nil {
+		t.Errorf("removed image %v", removed.data()["image"])
+	}
 	// A variant that an order or a purchase order refers to cannot be removed.
 	x.do(call{method: "PATCH", path: productsBase + "/" + prodTshirt, body: map[string]any{
 		"version": 1, "variants": []map[string]any{{"id": varTshirtS, "sku": "TSHIRT-BASIC-S", "name": "Basic T-Shirt S"}},

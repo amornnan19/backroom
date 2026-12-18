@@ -19,14 +19,14 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Env != "development" || cfg.HTTPAddr != ":8080" || cfg.LogLevel != slog.LevelInfo ||
 		cfg.ShutdownTimeout != 15*time.Second || cfg.DatabaseURL != "postgres://u:p@h/db" ||
 		!cfg.CookieSecure || cfg.TrustProxy || len(cfg.AllowedOrigins) != 0 ||
-		cfg.PublicURL != "http://localhost:5173" || cfg.Mailer != "none" {
+		cfg.PublicURL != "http://localhost:5173" || cfg.Mailer != "none" || cfg.UploadDir != "var/uploads" {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 }
 
 func TestLoadValues(t *testing.T) {
 	cfg, err := Load(env(map[string]string{
-		"APP_ENV": "production", "HTTP_ADDR": "127.0.0.1:9000", "DATABASE_URL": "x",
+		"APP_ENV": "production", "HTTP_ADDR": "127.0.0.1:9000", "DATABASE_URL": "x", "UPLOAD_DIR": "/srv/uploads",
 		"LOG_LEVEL": "debug", "SHUTDOWN_TIMEOUT": "3s",
 	}))
 	if err != nil {
@@ -120,7 +120,7 @@ func TestLoadRefusesUnsafeProduction(t *testing.T) {
 		{"log mailer", "MAILER", "log"},
 		{"insecure cookie", "COOKIE_SECURE", "false"},
 	} {
-		_, err := Load(env(map[string]string{"DATABASE_URL": "x", "APP_ENV": "production", c.key: c.val}))
+		_, err := Load(env(map[string]string{"DATABASE_URL": "x", "APP_ENV": "production", "UPLOAD_DIR": "/srv/uploads", c.key: c.val}))
 		if err == nil || !strings.Contains(err.Error(), c.key) {
 			t.Errorf("%s in production: %v, want an error naming %s", c.name, err, c.key)
 		}
@@ -128,8 +128,23 @@ func TestLoadRefusesUnsafeProduction(t *testing.T) {
 			t.Errorf("%s in development: %v", c.name, err)
 		}
 	}
-	if _, err := Load(env(map[string]string{"DATABASE_URL": "x", "APP_ENV": "production", "MAILER": "none"})); err != nil {
+	if _, err := Load(env(map[string]string{"DATABASE_URL": "x", "APP_ENV": "production", "UPLOAD_DIR": "/srv/uploads", "MAILER": "none"})); err != nil {
 		t.Errorf("production with the none mailer: %v", err)
+	}
+}
+
+func TestUploadDir(t *testing.T) {
+	cfg, err := Load(env(map[string]string{"DATABASE_URL": "x", "APP_ENV": "test"}))
+	if err != nil || cfg.UploadDir != "var/uploads" {
+		t.Errorf("test environment: %q, %v, want the var/uploads default", cfg.UploadDir, err)
+	}
+	cfg, err = Load(env(map[string]string{"DATABASE_URL": "x", "APP_ENV": "production", "UPLOAD_DIR": " /srv/uploads "}))
+	if err != nil || cfg.UploadDir != "/srv/uploads" {
+		t.Errorf("production with a directory: %q, %v", cfg.UploadDir, err)
+	}
+	_, err = Load(env(map[string]string{"DATABASE_URL": "x", "APP_ENV": "production"}))
+	if err == nil || !strings.Contains(err.Error(), "UPLOAD_DIR is required") {
+		t.Errorf("production without a directory: %v, want an error naming UPLOAD_DIR", err)
 	}
 }
 

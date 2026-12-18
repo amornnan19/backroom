@@ -49,6 +49,8 @@ export const editPath =
   "M2.75 13.25l.6-3.1 7.3-7.3a1.4 1.4 0 0 1 2 0l.5.5a1.4 1.4 0 0 1 0 2l-7.3 7.3-3.1.6ZM9.25 4.25l2.5 2.5";
 export const deletePath =
   "M2.5 4h11M6 4V2.5h4V4M3.75 4l.6 8.9a1 1 0 0 0 1 .85h5.3a1 1 0 0 0 1-.85l.6-8.9M6.5 7v4M9.5 7v4";
+// An arrow rising from a tray: replace a file by uploading another.
+export const uploadPath = "M8 10.5v-8M5 5.25l3-3 3 3M2.5 9.5v4h11v-4";
 export const gridPath =
   "M2.5 2.5h4.5v4.5H2.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5H2.5zM9 9h4.5v4.5H9z";
 export const truckPath =

@@ -250,7 +250,8 @@ issue; until then `MAILER=none` (default) logs that mail is not configured and
 | `POST /stock-adjustments` with `{ variant_id, delta, note }` | `useCustomMutation` |
 | `GET /dashboard/summary?from&to` | `useCustom` |
 | `GET /dashboard/sales-series?from&to&bucket=day` | `useCustom` |
-| `POST /uploads` (multipart, images only, 5 MB) | upload field |
+| `POST /uploads` (multipart, JPEG, PNG or WebP only, 5 MB) | upload field |
+| `GET /uploads/{id}/content` | product image, thumbnails |
 | `GET /categories/tree` | tree view |
 | `POST /categories/{id}/move` with `{ parent_id, position, version }` | drag and drop, `Move up` / `Move down`, `Move to…` (`useCustomMutation`) |
 

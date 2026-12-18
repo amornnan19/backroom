@@ -1,4 +1,9 @@
-import type { Product, ProductUpdate, ProductVariantInput } from "../../api";
+import type {
+  Product,
+  ProductImage,
+  ProductUpdate,
+  ProductVariantInput,
+} from "../../api";
 import { sentence } from "../../api/errors";
 import type { RequestError } from "../../api/http";
 import { formatAmount, formatBaht, maxSatang, toSatang } from "../../money";
@@ -32,6 +37,8 @@ export type VariantValues = {
 };
 
 export type FormValues = {
+  // The product's image: the upload and where to read it, absent for none.
+  image: ProductImage | undefined;
   name: string;
   sku: string;
   category_id: string | undefined;
@@ -53,6 +60,7 @@ export function newVariant(): VariantValues {
 
 export function emptyValues(): FormValues {
   return {
+    image: undefined,
     name: "",
     sku: "",
     category_id: undefined,
@@ -65,6 +73,7 @@ export function emptyValues(): FormValues {
 
 export function toFormValues(product: Product): FormValues {
   return {
+    image: product.image ?? undefined,
     name: product.name,
     sku: product.sku,
     category_id: product.category.id,
@@ -91,6 +100,8 @@ export type WireVariant = {
 
 // A product as the API holds it.
 export type Wire = {
+  // The upload, or `null` for no image (what `PATCH` takes to remove one).
+  image_upload_id: string | null;
   name: string;
   sku: string;
   category_id: string;
@@ -131,6 +142,7 @@ function wireOf(values: FormValues): Wire {
     };
   });
   return {
+    image_upload_id: values.image?.id ?? null,
     name: values.name.trim(),
     sku: normalSku(values.sku),
     category_id: values.category_id ?? "",
@@ -291,6 +303,9 @@ export function patchBody(
   saved: Wire,
 ): Omit<ProductUpdate, "version"> | undefined {
   const body: Omit<ProductUpdate, "version"> = {};
+  if (now.image_upload_id !== saved.image_upload_id) {
+    body.image_upload_id = now.image_upload_id;
+  }
   if (now.name !== saved.name) {
     body.name = now.name;
   }
@@ -322,7 +337,10 @@ export function valueAt(values: FormValues, path: string): string | undefined {
     const variant = values.variants.find((item) => item.key === row[1]);
     return variant?.[row[2] as "sku" | "name" | "price_delta"];
   }
-  const field = path as keyof Omit<FormValues, "variants">;
+  if (path === "image") {
+    return values.image?.id ?? "";
+  }
+  const field = path as keyof Omit<FormValues, "variants" | "image">;
   return path in values ? (values[field] ?? "") : undefined;
 }
 
@@ -350,6 +368,11 @@ export function sortServerErrors(
       continue;
     }
     const text = sentence(first);
+    if (path === "image_upload_id") {
+      // The form's field is `image`; its message is a sentence of its own.
+      fields["image"] = `The image ${first}.`;
+      continue;
+    }
     const row = /^variants\.(\d+)\.(sku|name|price_delta)$/.exec(path);
     const key = row ? keys[Number(row[1])] : undefined;
     if (row && key !== undefined) {
@@ -367,6 +390,9 @@ export function sortServerErrors(
 // The paths whose text differs between two states of the form.
 export function changedPaths(before: FormValues, after: FormValues): string[] {
   const paths: string[] = [];
+  if (before.image?.id !== after.image?.id) {
+    paths.push("image");
+  }
   for (const field of [
     "name",
     "sku",

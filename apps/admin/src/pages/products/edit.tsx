@@ -12,11 +12,12 @@ import {
 } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
-import type { Product, ProductUpdate } from "../../api";
+import type { Product, ProductImage, ProductUpdate } from "../../api";
 import {
   failureMessage,
   isRequestError,
   isUnreachable,
+  rawFieldMessage,
   unreachableText,
 } from "../../api/errors";
 import type { RequestError } from "../../api/http";
@@ -50,13 +51,19 @@ type Saved = {
   version: number;
   wire: Wire;
   name: string;
+  image: ProductImage | undefined;
 };
 
 // What the server holds is taken as it is: the form's rules are for what the
 // user types, and a stored product that fails them must still open.
 function savedOf(product: Product): Saved {
   const wire = toWireUnchecked(toFormValues(product));
-  return { version: product.version, wire, name: product.name };
+  return {
+    version: product.version,
+    wire,
+    name: product.name,
+    image: product.image ?? undefined,
+  };
 }
 
 export function ProductEditPage() {
@@ -202,7 +209,7 @@ function ProductEditor({ product, reload }: EditorProps) {
   const changes = wire ? patchBody(wire, saved.wire) : undefined;
   const unsaved = !pf.valid || changes !== undefined;
   const signature = JSON.stringify(pf.values);
-  useLeaveGuard((unsaved || saving) && !session.ended);
+  useLeaveGuard((unsaved || saving || pf.uploading) && !session.ended);
 
   const saveRef = useRef<() => Promise<void>>(undefined);
 
@@ -265,12 +272,32 @@ function ProductEditor({ product, reload }: EditorProps) {
       return;
     }
     setFailedFor(now);
+    const imageProblem =
+      failure.statusCode === 422
+        ? rawFieldMessage(failure, "image_upload_id")
+        : undefined;
+    if (imageProblem !== undefined) {
+      // The API does not know the image that was sent: the saved one comes
+      // back, so the form does not hold a value that can never be saved.
+      putBackImage(sent.image);
+      setProblem(`The image ${imageProblem}. The saved image was put back.`);
+    }
     if (failure.statusCode === 422 && pf.report(failure, sent, keys)) {
       return;
     }
     setProblem(
       failureMessage(failure, "Could not save the product. Try again."),
     );
+  }
+
+  // The saved image replaces the one that was sent, unless the user has chosen
+  // another since.
+  function putBackImage(sentImage: FormValues["image"]) {
+    const current = pf.form.getFieldValue("image") as FormValues["image"];
+    if (current?.id === sentImage?.id) {
+      pf.form.setFieldValue("image", savedRef.current.image);
+      pf.sync();
+    }
   }
 
   // A variant with stock or order history cannot be removed: the rows that
@@ -309,6 +336,9 @@ function ProductEditor({ product, reload }: EditorProps) {
     if (inFlight.current) {
       queued.current = true;
       return;
+    }
+    if (pf.uploading) {
+      return; // the save that follows the upload takes the image with it
     }
     const current = pf.form.getFieldsValue(true) as FormValues;
     const now = toWire(current);
@@ -361,6 +391,7 @@ function ProductEditor({ product, reload }: EditorProps) {
   // The timer: quiet for the delay, valid, something new, and not stopped.
   const waiting =
     pf.valid &&
+    !pf.uploading &&
     changes !== undefined &&
     !conflict &&
     !gone &&
@@ -401,6 +432,8 @@ function ProductEditor({ product, reload }: EditorProps) {
   const failed = failedFor !== undefined || problem !== undefined;
   const state = saving ? (
     "Saving…"
+  ) : pf.uploading ? (
+    "Uploading image…"
   ) : conflict || gone || failed ? (
     <>
       Could not save
@@ -420,6 +453,7 @@ function ProductEditor({ product, reload }: EditorProps) {
   );
 
   const blocked = conflict || gone;
+  const stopped = blocked || pf.uploading;
   return (
     <div style={{ maxWidth: 880 }}>
       <div
@@ -444,13 +478,17 @@ function ProductEditor({ product, reload }: EditorProps) {
         <Button
           onClick={saveNow}
           loading={saving}
-          disabled={blocked}
-          className={blocked ? "backroom-two-line" : ""}
+          disabled={stopped}
+          className={stopped ? "backroom-two-line" : ""}
         >
           Save now
-          {blocked ? (
+          {stopped ? (
             <Typography.Text type="secondary" className="backroom-menu-reason">
-              {conflict ? "Reload first" : "Product no longer exists"}
+              {conflict
+                ? "Reload first"
+                : gone
+                  ? "Product no longer exists"
+                  : "Wait for the image to finish uploading"}
             </Typography.Text>
           ) : null}
         </Button>
@@ -525,6 +563,8 @@ function ProductEditor({ product, reload }: EditorProps) {
             values={pf.values}
             error={pf.error}
             choices={choices}
+            onImageBusyChange={pf.setUploading}
+            onSessionEnded={session.markEnded}
           />
         </Form>
       </Card>

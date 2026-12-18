@@ -24,6 +24,7 @@ import (
 	"github.com/amornnan19/backroom/apps/api/internal/mailer"
 	"github.com/amornnan19/backroom/apps/api/internal/products"
 	"github.com/amornnan19/backroom/apps/api/internal/suppliers"
+	"github.com/amornnan19/backroom/apps/api/internal/uploads"
 )
 
 func main() {
@@ -101,6 +102,11 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, h hooks) (e
 		}
 	}()
 
+	uploadRoutes, err := uploads.New(pool, log, cfg.UploadDir)
+	if err != nil {
+		return err
+	}
+
 	ln, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -130,6 +136,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, h hooks) (e
 		supplierRoutes.Register(r, authn.Authenticated)
 		categoryRoutes.Register(r, authn.Authenticated)
 		productRoutes.Register(r, authn.Authenticated)
+		uploadRoutes.Register(r, authn.Authenticated)
 	})
 	srv.BaseContext = func(net.Listener) context.Context { return baseCtx }
 	if h.wrap != nil {

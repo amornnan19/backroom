@@ -9,6 +9,9 @@
 *.test
 *.out
 
+# Uploaded files
+var/
+
 # Node
 node_modules/
 dist/
@@ -24,3 +27,5 @@ dist/
 .claude/plans/
 .claude/worktrees/
 .claude/agent-memory/
+# Agent notes written from inside an app directory.
+apps/*/.claude/

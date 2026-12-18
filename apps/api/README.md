@@ -4,7 +4,7 @@ Go API for the back office app. This is the skeleton: configuration, logging,
 a PostgreSQL pool, health endpoints, graceful shutdown, the database schema
 (migrations and sqlc), session authentication (`/api/v1/auth`), suppliers
 (`/api/v1/suppliers`), the category tree (`/api/v1/categories`) and products with
-their variants (`/api/v1/products`). The other resources come in later issues.
+their variants (`/api/v1/products`) and image uploads (`/api/v1/uploads`). The other resources come in later issues.
 
 See [docs/spec.md](../../docs/spec.md): section 3 (stack), section 4 (domain
 model and rules), section 5 (API conventions), section 9 (tests).
@@ -39,6 +39,7 @@ logged or returned.
 | `ALLOWED_ORIGINS` | empty | comma-separated origins (`https://admin.example.com`) accepted by the origin check besides the request's own |
 | `PUBLIC_URL` | `http://localhost:5173` | http(s) address of the admin SPA, used in reset links |
 | `MAILER` | `none` | `none` or `log`; `log` is refused when `APP_ENV=production` |
+| `UPLOAD_DIR` | `var/uploads` | directory the uploaded images are stored in, relative to the working directory; required when `APP_ENV=production`. Created with mode 0750 at start-up, which fails when it cannot be created or written to |
 
 ## Run and test
 
@@ -363,8 +364,8 @@ field must also be left out of the `Resource` passed to `listquery.Parse`.
 | `DELETE /products/{id}` | 200 `{data}`. Only a `draft`: another status is 409 `only draft products can be deleted`; a draft whose variants stock or an order refers to is 409 `record is in use`. |
 
 `data` is `id`, `sku`, `name`, `status` (`draft`, `active`, `archived`),
-`price` and `cost_price` (integer satang), `category` (`{id, name}`),
-`variant_count`, `version`, `created_at`, `updated_at`, and on a single
+`price` and `cost_price` (integer satang), `category` (`{id, name}`), `image`
+(`{id, url}` or `null`, see Uploads), `variant_count`, `version`, `created_at`, `updated_at`, and on a single
 product `variants`: `{id, sku, name, price_delta, version}`. `status` is an
 ordinary field set through `PATCH`; the rule that status changes only through
 a transition endpoint is about orders and purchase orders.
@@ -383,7 +384,15 @@ a transition endpoint is about orders and purchase orders.
   A duplicate SKU found by the database is put on the submitted item that
   collides (`variants.<n>.sku`, found by looking the SKUs up after the failed
   statement rolled back), and on `variants` when no item can be named.
-- `PATCH`: an absent field is unchanged and none can be `null`. `variants`, when
+- `image_upload_id` is optional on create (absent and `null` mean no image) and
+  on `PATCH` is the one field that may be `null`: absent leaves the image alone,
+  a uuid sets it, `null` removes it (the upload itself stays). A value that is
+  not a canonical uuid is 422 `is not valid`; one that names no upload is 422
+  `does not exist`, reported from the foreign key
+  (`products_image_upload_id_fkey`), never from a lookup first. `image` is not
+  in the list `Resource`: it is neither filterable nor sortable.
+- `PATCH`: an absent field is unchanged and none can be `null` (but
+  `image_upload_id`). `variants`, when
   present, is the complete new set: an item with an `id` updates that variant
   (an id of another product, or one repeated, is 422 on `variants.<n>.id`),
   an item without one is inserted (an absent `price_delta` is 0), and a
@@ -406,6 +415,60 @@ a transition endpoint is about orders and purchase orders.
 - The list is `products p join categories c`, with `variant_count` as a
   correlated subquery: a page costs two statements (rows, total) however many
   rows it holds.
+
+## Uploads (`internal/uploads`)
+
+Images for products, stored on the local file system under `UPLOAD_DIR`
+(`uploads.path` holds the bare stored name). Behind `(*auth.Handler).Authenticated`
+like the other resources, and with no permission check yet (`TODO(#21, #22)`):
+any signed-in staff member may upload and read any upload.
+
+| Endpoint | Behaviour |
+|---|---|
+| `POST /uploads` | `multipart/form-data`, the first part named `file`. 201 `{data: {id, mime, size, url, created_at}}` with `url` = `/api/v1/uploads/<id>/content`. |
+| `GET /uploads/{id}/content` | 200 with the bytes (`http.ServeContent`: range and conditional requests work). 404 for an id that is not a canonical uuid (checked before any SQL), an unknown id, and a row whose file is gone (logged at `error` without the path). |
+
+- The type comes from `http.DetectContentType` on the first 512 bytes:
+  `image/jpeg`, `image/png` or `image/webp`. The part's `Content-Type` and file
+  name are ignored; SVG and GIF are refused. The image is not decoded.
+- The stored name is `<upload id>.<jpg|png|webp>`, made by the server. The
+  client's file name is never stored, logged or returned, and no route takes a
+  path or a file name. The content route opens `UPLOAD_DIR/<row.path>` only
+  after checking that `row.path` is a bare file name; a row that fails that is
+  a 500.
+- At most 5 MiB of content. The body is capped with `http.MaxBytesReader` at
+  5 MiB + 64 KiB, and the handler streams the file to a temporary file in
+  `UPLOAD_DIR`, counting bytes, so a larger body is refused without being read
+  to the end. No transaction or pool connection is held while the body is read.
+- Every refusal is 422 on `file`: `is required` (no `file` part, an empty file,
+  a body that is not multipart, or a malformed multipart message; Go's parser
+  also refuses a part whose header holds a NUL byte), `is too large`, or `must
+  be a JPEG, PNG or WebP image`. Further `file` parts are ignored.
+- Order: sniff and count while writing the temporary file, rename it to the
+  final name, insert the row (`staff_id` from the session). When the insert
+  fails the file is removed; the temporary file is removed on every failure.
+- Headers of the content response: `Content-Type` from the row,
+  `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src
+  'none'; sandbox`, `Content-Disposition: inline` and `Cache-Control: private,
+  max-age=31536000, immutable`, plus `Cross-Origin-Resource-Policy:
+  same-origin`.
+- Deadlines: the server-wide `ReadTimeout` (15 s) and `WriteTimeout` (30 s) are
+  too short for a 5 MiB file over a slow link, so these two routes set their
+  own through `http.ResponseController`: `POST /uploads` has 2 minutes to read
+  the whole request, `GET /uploads/{id}/content` 2 minutes to write the file.
+  A body still unfinished when the read deadline passes is 408 `request
+  timeout`, with no file and no row left. The wrapper writers implement
+  `Unwrap`, which is what lets the controller reach the connection.
+- Durability: the temporary file is `fsync`ed before the rename, so a stored
+  file is whole after a crash. `New` removes `.upload-*` files in `UPLOAD_DIR`
+  older than one hour (a crash between creating the temporary file and the
+  rename leaves one); a failure to do so is logged at `warn` and never stops
+  start-up.
+- Not in this issue: deleting uploads, cleaning up uploads that no product
+  refers to (a product's image can be removed or replaced, and the old upload
+  and its file stay), thumbnails or resizing, an upload rate limit, images on
+  variants. A crash between the rename and the insert can leave a stored file
+  with no row, and nothing removes it.
 
 ## Database timeout
 

@@ -31,6 +31,8 @@ type Config struct {
 	PublicURL string
 	// Mailer is "none" or "log".
 	Mailer string
+	// UploadDir is the directory the uploaded images are stored in.
+	UploadDir string
 }
 
 // Load reads and validates the configuration. Every invalid or missing value
@@ -131,6 +133,15 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.Mailer == "log" && cfg.Env == "production" {
 		errs = append(errs, errors.New("MAILER=log is not allowed when APP_ENV is production: it writes reset links to the log"))
+	}
+
+	cfg.UploadDir = strings.TrimSpace(getenv("UPLOAD_DIR"))
+	if cfg.UploadDir == "" {
+		if cfg.Env == "production" {
+			errs = append(errs, errors.New("UPLOAD_DIR is required when APP_ENV is production"))
+		} else {
+			cfg.UploadDir = "var/uploads"
+		}
 	}
 
 	if err := errors.Join(errs...); err != nil {

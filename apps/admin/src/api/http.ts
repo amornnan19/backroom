@@ -14,6 +14,9 @@ type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 type Options = {
   body?: unknown;
+  // A multipart body (an upload). The browser writes its `Content-Type`, with
+  // the boundary, so none is set here.
+  form?: FormData;
   // Extra request headers (for example the active branch). A name the request
   // sets itself (`Accept`, `Content-Type`, `X-CSRF-Token`) is never taken from
   // here, whatever its case.
@@ -110,7 +113,7 @@ async function toError(response: Response): Promise<RequestError> {
 export async function request<T>(
   method: Method,
   path: string,
-  { body, headers: extra, query, signal }: Options = {},
+  { body, form, headers: extra, query, signal }: Options = {},
 ): Promise<T> {
   // Only a path on this origin: a stray absolute URL would carry the CSRF
   // token (and the cookie, for the same site) somewhere else.
@@ -154,6 +157,8 @@ export async function request<T>(
     };
     if (body !== undefined) {
       init.body = JSON.stringify(body);
+    } else if (form !== undefined) {
+      init.body = form;
     }
     if (signal) {
       init.signal = signal;
@@ -183,4 +188,16 @@ export async function request<T>(
       message: "Request failed",
     } satisfies RequestError;
   }
+}
+
+// Sends one file as the `file` part of a multipart request. Errors are mapped
+// like those of `request`.
+export function upload<T>(
+  path: string,
+  file: Blob,
+  signal?: AbortSignal,
+): Promise<T> {
+  const form = new FormData();
+  form.append("file", file);
+  return request<T>("POST", path, signal ? { form, signal } : { form });
 }

@@ -6,16 +6,34 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
+// uploadDir is the directory every test server stores uploads in; the default
+// one is relative to the working directory, which is the package's.
+var uploadDir string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "backroom-uploads-*")
+	if err != nil {
+		panic(err)
+	}
+	uploadDir = dir
+	code := m.Run()
+	_ = os.RemoveAll(dir)
+	os.Exit(code)
+}
+
 func testEnv(addr string, extra map[string]string) func(string) string {
 	m := map[string]string{
 		"DATABASE_URL": "postgres://u:p@127.0.0.1:1/x",
 		"HTTP_ADDR":    addr,
+		"UPLOAD_DIR":   uploadDir,
 	}
 	for k, v := range extra {
 		m[k] = v
@@ -83,6 +101,19 @@ func TestRunServesAndStopsWhenContextCancelled(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("run did not return after cancel")
+	}
+}
+
+func TestRunRefusesAnUnusableUploadDirectory(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	// A directory below a regular file cannot be created.
+	err := run(context.Background(), testEnv("127.0.0.1:0", map[string]string{"UPLOAD_DIR": filepath.Join(file, "uploads")}), &stderr)
+	if err == nil || !strings.Contains(err.Error(), "upload directory") {
+		t.Fatalf("run = %v, want an error about the upload directory", err)
 	}
 }
 
