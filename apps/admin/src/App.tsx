@@ -21,7 +21,8 @@ import { ForgotPasswordPage } from "./pages/auth/forgot-password";
 import { LoginPage } from "./pages/auth/login";
 import { ResetPasswordPage } from "./pages/auth/reset-password";
 import { ProfilePage } from "./pages/profile";
-import { dashboardIcon, supplierIcon } from "./icons";
+import { categoryIcon, dashboardIcon, supplierIcon } from "./icons";
+import { CategoriesPage } from "./pages/categories";
 import { SupplierListPage } from "./pages/suppliers/list";
 import { authProvider, registerDataCache } from "./providers/auth-provider";
 import {
@@ -72,6 +73,11 @@ export default function App() {
                 meta: { label: "Dashboard", icon: dashboardIcon },
               },
               {
+                name: "categories",
+                list: "/categories",
+                meta: { label: "Categories", icon: categoryIcon },
+              },
+              {
                 name: "suppliers",
                 list: "/suppliers",
                 meta: { label: "Suppliers", icon: supplierIcon },
@@ -96,6 +102,7 @@ export default function App() {
                 }
               >
                 <Route index element={<DashboardPage />} />
+                <Route path="/categories" element={<CategoriesPage />} />
                 <Route path="/suppliers" element={<SupplierListPage />} />
                 <Route path="/profile" element={<ProfilePage />} />
                 <Route path="*" element={<ErrorComponent />} />

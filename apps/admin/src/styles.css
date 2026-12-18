@@ -156,3 +156,56 @@ button:focus-visible,
 .backroom-deleting {
   margin-left: 8px;
 }
+
+/* The categories tree: a row is the name, the product count and the actions
+   button, which stays at the right edge and is always visible. */
+.backroom-category-tree .ant-tree-node-content-wrapper {
+  min-width: 0;
+}
+
+.backroom-category-tree .ant-tree-title {
+  display: block;
+  min-width: 0;
+}
+
+.backroom-category-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.backroom-category-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.backroom-category-count {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.backroom-category-row > .ant-btn {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* The drag handle shows without a hover, so a pointer user can find it. */
+.backroom-category-tree .ant-tree-draggable-icon {
+  opacity: 0.45;
+}
+
+/* A disabled menu item of the categories tree says why on a second, smaller
+   line of the item. */
+.backroom-menu-item {
+  display: block;
+  max-width: 260px;
+  white-space: normal;
+}
+
+.backroom-menu-reason {
+  display: block;
+  font-size: 12px;
+  line-height: 1.4;
+}
