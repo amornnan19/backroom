@@ -195,6 +195,20 @@ func TestCounters(t *testing.T) {
 		where c.last_value is null or c.last_value < u.top`)
 }
 
+// Positions are the 0-based index among siblings: every parent's children are
+// numbered 0, 1, 2 ... without a gap or a repeat.
+func TestCategoryPositionsAreSiblingRelative(t *testing.T) {
+	pool := seeded(t)
+	expectNone(t, pool, "sibling lists that are not contiguous from 0", `
+		select coalesce(parent_id::text, 'root') from categories
+		group by parent_id
+		having min(position) <> 0 or max(position) <> count(*) - 1 or count(distinct position) <> count(*)`)
+	got := rowsOf(t, pool, `select name || ':' || position from categories where parent_id is null order by position`)
+	if !slices.Equal(got, []string{"Clothing:0", "Accessories:1"}) {
+		t.Errorf("roots = %v", got)
+	}
+}
+
 func TestRoles(t *testing.T) {
 	pool := seeded(t)
 	has := func(role, perm string) bool {

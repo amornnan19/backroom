@@ -4,7 +4,7 @@ info:
   version: 0.1.0
   description: |
     The back office API. This document describes what the server serves today:
-    the health endpoints, `/api/v1/auth` and `/api/v1/suppliers`. It is checked against the code by
+    the health endpoints, `/api/v1/auth`, `/api/v1/suppliers` and `/api/v1/categories`. It is checked against the code by
     the tests in `internal/contract`; a route and its documentation land in the
     same change.
 
@@ -71,6 +71,8 @@ tags:
     description: Staff sign-in, the session cookie, profile and password.
   - name: Suppliers
     description: Who the shop buys from. Not tied to a branch.
+  - name: Categories
+    description: The product category tree, up to 4 levels deep. Not tied to a branch.
 paths:
   /healthz:
     get:
@@ -637,6 +639,297 @@ paths:
           $ref: '#/components/responses/Conflict'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/categories:
+    get:
+      operationId: listCategories
+      summary: List categories (flat)
+      description: |
+        A flat list for selects and lookups; `GET /api/v1/categories/tree` is the
+        nested one. Page mode (`page`, `per_page`, `sort`, `filters`) answers
+        `{data, total}`; the default order is `name`. `ids` (many mode) answers
+        `{data}` with exactly those categories, ordered by id, and takes no
+        other list parameter. Sortable: `name`, `position`, `created_at`,
+        `updated_at`. Filterable: those and `parent.id` (`eq`, `ne`, `in`,
+        `nin`, `null` for the roots, `nnull` for the rest). Cursor mode is not
+        offered. Any signed-in staff member may call it for now; roles come with
+        the permissions work.
+      tags: [Categories]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Filters'
+        - $ref: '#/components/parameters/Ids'
+      responses:
+        '200':
+          description: A page of categories with the total, or the categories asked for by `ids`.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/CategoryList'
+                  - $ref: '#/components/schemas/CategoryMany'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    post:
+      operationId: createCategory
+      summary: Create a category
+      description: |
+        The category becomes the last child of `parent_id`, or the last root
+        when `parent_id` is absent or `null`. `name` is required, 1 to 100
+        characters after trimming, with no control character (U+0000 to
+        U+001F, U+007F). A `parent_id` that is not a uuid is 422 `must be a
+        valid id`, one that does not exist `does not exist`, and one that is
+        already at depth 4 `would nest categories more than 4 levels deep`.
+      tags: [Categories]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryCreate'
+      responses:
+        '201':
+          description: The category as stored.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/categories/tree:
+    get:
+      operationId: getCategoryTree
+      summary: The whole category tree
+      description: |
+        Every category, nested: `{data: [node, ...]}` with the roots ordered by
+        `position` and then `name`, and each node holding its `children` in the
+        same order. `product_count` is the number of products directly in the
+        category, not in its subcategories. Not paged; more than 5000
+        categories is a 500, a guard and not a feature.
+      tags: [Categories]
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The tree.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryTree'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/categories/{id}:
+    parameters:
+      - $ref: '#/components/parameters/CategoryId'
+    get:
+      operationId: getCategory
+      summary: Get one category
+      description: A malformed id is a 404 too, since no such record can exist.
+      tags: [Categories]
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The category.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    patch:
+      operationId: renameCategory
+      summary: Rename a category
+      description: |
+        Changes the name only; `parent_id` or `position` in the body is a 400
+        (unknown field): moving has its own endpoint. `version` is required
+        and must be the one the client read; a stale one is 409 `record was
+        changed by someone else` and nothing is changed. The name follows the
+        rules of `createCategory`.
+      tags: [Categories]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryRename'
+      responses:
+        '200':
+          description: The category after the rename.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    delete:
+      operationId: deleteCategory
+      summary: Delete a category
+      description: |
+        Takes no `version`. A category that has subcategories or products is
+        409 `record is in use` and stays. The positions of the remaining
+        siblings are renumbered from 0.
+      tags: [Categories]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: The deleted category.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/categories/{id}/move:
+    parameters:
+      - $ref: '#/components/parameters/CategoryId'
+    post:
+      operationId: moveCategory
+      summary: Move or reorder a category
+      description: |
+        Puts the category under `parent_id` (`null` is the top level) at index
+        `position` among its new siblings, counted from 0 and clamped to the end
+        when larger. With the parent it already has, it reorders. The
+        positions of the old and the new sibling lists are renumbered from 0,
+        and only the moved category gets a new `version` and `updated_at`.
+        `parent_id`, `position` and `version` are all required; a stale
+        `version` is 409. Under the category itself or one of its descendants
+        is 422 on `parent_id` (`cannot be the category itself or one of its
+        descendants`), and so is a move that would leave any category deeper
+        than 4 levels (`would nest categories more than 4 levels deep`). A
+        refused move changes nothing. Structural changes (create, move,
+        delete) run one at a time.
+      tags: [Categories]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryMove'
+      responses:
+        '200':
+          description: The moved category, with its new `parent_id`, `position` and `version`.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 components:
   securitySchemes:
     sessionCookie:
@@ -763,6 +1056,14 @@ components:
       in: path
       required: true
       description: The supplier's id (uuid, the 36-character form).
+      schema:
+        type: string
+        format: uuid
+    CategoryId:
+      name: id
+      in: path
+      required: true
+      description: The category's id (uuid, the 36-character form).
       schema:
         type: string
         format: uuid
@@ -1262,3 +1563,151 @@ components:
           type: string
           nullable: true
           description: '`null` or blank clears it.'
+    Category:
+      type: object
+      additionalProperties: false
+      required: [id, name, parent_id, position, version, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: '`null` for a root.'
+        position:
+          type: integer
+          format: int32
+          minimum: 0
+          description: The 0-based index among the categories with the same parent.
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+          description: Send it back with `renameCategory` and `moveCategory`.
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    CategoryNode:
+      type: object
+      additionalProperties: false
+      required: [id, name, parent_id, position, version, product_count, children]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: '`null` for a root.'
+        position:
+          type: integer
+          format: int32
+          minimum: 0
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+        product_count:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Products directly in this category, not in its subcategories.
+        children:
+          type: array
+          description: The subcategories, by `position` and then `name`.
+          items:
+            $ref: '#/components/schemas/CategoryNode'
+    CategoryTree:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          description: The roots, by `position` and then `name`.
+          items:
+            $ref: '#/components/schemas/CategoryNode'
+    CategoryResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Category'
+    CategoryList:
+      description: Page mode.
+      type: object
+      additionalProperties: false
+      required: [data, total]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Category'
+        total:
+          type: integer
+          minimum: 0
+    CategoryMany:
+      description: Many mode (`ids`).
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Category'
+    CategoryCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: Required, 1 to 100 characters after trimming.
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: The parent; absent or `null` for a root. The new category goes last among its siblings.
+    CategoryRename:
+      type: object
+      additionalProperties: false
+      required: [name, version]
+      properties:
+        name:
+          type: string
+          description: Required, 1 to 100 characters after trimming.
+        version:
+          type: integer
+          format: int32
+          description: The `version` the client read.
+    CategoryMove:
+      type: object
+      additionalProperties: false
+      required: [parent_id, position, version]
+      properties:
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: The new parent; `null` for the top level.
+        position:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Index among the new siblings, from 0; larger than the last index means last.
+        version:
+          type: integer
+          format: int32
+          description: The `version` the client read.

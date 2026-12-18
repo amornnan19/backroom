@@ -10,9 +10,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 
 	"github.com/amornnan19/backroom/apps/api/internal/dbgen"
 	"github.com/amornnan19/backroom/apps/api/internal/testdb"
+	"github.com/amornnan19/backroom/apps/api/migrations"
 )
 
 const (
@@ -132,6 +135,53 @@ func TestUpDownUp(t *testing.T) {
 	if err := testdb.Migrate(ctx, pool, true); err != nil {
 		t.Fatalf("up again: %v", err)
 	}
+}
+
+// 00008 numbers `position` among siblings. A database that has the old,
+// table-wide numbers (with a gap, a repeat and a negative one) is renumbered in
+// the order the rows had, ties broken by id, and then refuses a negative one.
+func TestCategoryPositionsAreRenumberedAmongSiblings(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	db := stdlib.OpenDBFromPool(pool)
+	defer db.Close()
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, migrations.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.DownTo(ctx, 7); err != nil {
+		t.Fatalf("down to 7: %v", err)
+	}
+	// With the check gone the old numbers can be written. Ids are chosen so the
+	// tie between the two roots at position 5 is broken by id.
+	ids := map[string]string{
+		"a": "00000000-0000-7000-8000-00000000000a", "b": "00000000-0000-7000-8000-00000000000b",
+		"c": "00000000-0000-7000-8000-00000000000c", "d": "00000000-0000-7000-8000-00000000000d",
+		"e": "00000000-0000-7000-8000-00000000000e", "f": "00000000-0000-7000-8000-00000000000f",
+	}
+	for _, r := range []struct {
+		key, parent string
+		position    int
+	}{
+		{"a", "", 5}, {"b", "", 5}, {"c", "a", 40}, {"d", "a", 7}, {"e", "b", -3}, {"f", "", 1},
+	} {
+		var parent any
+		if r.parent != "" {
+			parent = ids[r.parent]
+		}
+		mustExec(t, pool, `insert into categories (id, name, parent_id, position) values ($1, $2, $3, $4)`, ids[r.key], r.key, parent, r.position)
+	}
+	if _, err := provider.UpTo(ctx, 8); err != nil {
+		t.Fatalf("up to 8: %v", err)
+	}
+	got := queryStrings(t, pool, `select name || ':' || coalesce((select p.name from categories p where p.id = c.parent_id), '-') || ':' || position
+		from categories c order by parent_id nulls first, position, name`)
+	want := []string{"f:-:0", "a:-:1", "b:-:2", "d:a:0", "c:a:1", "e:b:0"}
+	if !slices.Equal(got, want) {
+		t.Errorf("after the migration: %v, want %v", got, want)
+	}
+	_, err = pool.Exec(ctx, `update categories set position = -1 where name = 'f'`)
+	expectCode(t, err, checkViolation, "a negative category position")
 }
 
 func TestIDColumnsAreUUID(t *testing.T) {

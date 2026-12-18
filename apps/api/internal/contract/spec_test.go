@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/amornnan19/backroom/apps/api/internal/auth"
+	"github.com/amornnan19/backroom/apps/api/internal/categories"
 	"github.com/amornnan19/backroom/apps/api/internal/config"
 	"github.com/amornnan19/backroom/apps/api/internal/httpserver"
 	"github.com/amornnan19/backroom/apps/api/internal/httpx"
@@ -79,7 +80,7 @@ func unreachablePool(t *testing.T) *pgxpool.Pool {
 
 func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
-// server is the real router: httpserver.Build with the auth and suppliers routes, as
+// server is the real router: httpserver.Build with the auth, suppliers and categories routes, as
 // cmd/api builds it.
 type server struct {
 	*httptest.Server
@@ -92,9 +93,11 @@ func newServer(t *testing.T, pool *pgxpool.Pool, mail mailer.Mailer) *server {
 	h := auth.New(pool, log, mail, auth.Options{PublicURL: "http://localhost:5173"})
 	t.Cleanup(func() { _ = h.Close(context.Background()) })
 	sup := suppliers.New(pool, log)
+	cat := categories.New(pool, log)
 	srv, routes := httpserver.Build(config.Config{}, log, pool, func(r *httpx.Router) {
 		h.Register(r)
 		sup.Register(r, h.Authenticated)
+		cat.Register(r, h.Authenticated)
 	})
 	ts := httptest.NewServer(srv.Handler)
 	t.Cleanup(ts.Close)

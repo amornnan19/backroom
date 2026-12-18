@@ -2,9 +2,9 @@
 
 Go API for the back office app. This is the skeleton: configuration, logging,
 a PostgreSQL pool, health endpoints, graceful shutdown, the database schema
-(migrations and sqlc), session authentication (`/api/v1/auth`) and the first
-resource, suppliers (`/api/v1/suppliers`). The other resources come in later
-issues.
+(migrations and sqlc), session authentication (`/api/v1/auth`), suppliers
+(`/api/v1/suppliers`) and the category tree (`/api/v1/categories`). The other
+resources come in later issues.
 
 See [docs/spec.md](../../docs/spec.md): section 3 (stack), section 4 (domain
 model and rules), section 5 (API conventions), section 9 (tests).
@@ -84,7 +84,7 @@ both from `DATABASE_URL` and runs everything with `-count=1`.
 ## Seed data
 
 `make seed` loads development data: 2 branches (`BKK`, `CNX`), 3 roles, 6
-staff, a 3-level category tree, 6 products with 12 variants, suppliers,
+staff, a 3-level category tree (`position` numbered among siblings), 6 products with 12 variants, suppliers,
 customers, purchase orders and orders in every status, a stock ledger, the
 stock levels derived from it, and a few audit log rows. The data is one SQL
 file, `internal/seed/seed.sql`, run in one transaction. It is repeatable: every
@@ -295,6 +295,55 @@ sides and no white space, stored lower-cased. A blank phone or email is stored
 as `null`. A control character (U+0000 to U+001F, U+007F) in `name`, `phone`
 or `email` is `contains an invalid character`. In a `PATCH`, an absent field is unchanged and `null` clears `phone`
 or `email`; `name` cannot be cleared.
+
+## Categories (`internal/categories`)
+
+The category tree, at most 4 levels deep (a root is depth 1). Global (no
+branch), behind `(*auth.Handler).Authenticated` like suppliers, and with no
+permission check yet (`TODO(#21)`). `position` is the 0-based index among the
+categories with the same parent (migration 00008 renumbered it and added
+`check (position >= 0)`); the API keeps each sibling list contiguous from 0.
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /categories` | Flat list for selects: 200 `{data, total}` (page mode, default order `name`) or `?ids=`. Sortable: `name`, `position`, `created_at`, `updated_at`. Filterable: those and `parent.id` (`null` finds the roots, `nnull` the rest). |
+| `GET /categories/tree` | 200 `{data: [node…]}`: the whole tree, siblings by `position` then `name`. A node is `{id, name, parent_id, position, version, product_count, children}`; `product_count` counts the products directly in the category. More than 5000 categories is a 500 (a guard). |
+| `GET /categories/{id}` | 200 `{data}`; 404 for a missing or non-canonical id. |
+| `POST /categories` `{name, parent_id?}` | 201 `{data}`, last among its siblings. |
+| `PATCH /categories/{id}` `{name, version}` | Rename only, 200 `{data}`; a stale `version` is 409; `parent_id` or `position` is 400 (unknown field). |
+| `POST /categories/{id}/move` `{parent_id, position, version}` | 200 `{data}`. `parent_id` `null` is the top level; `position` is the 0-based index among the new siblings, clamped to the end. All three are required. Stale `version` is 409. |
+| `DELETE /categories/{id}` | 200 `{data}`, no `version`; a category with subcategories or products is 409 `record is in use`. The siblings left are renumbered. |
+
+`data` is `id`, `name`, `parent_id` (uuid or `null`), `position`, `version`,
+`created_at`, `updated_at`. Validation (422): `name` required, at most 100
+characters after trimming, no control character; `parent_id` a canonical uuid
+or `null` (`must be a valid id`) naming a category that exists (`does not
+exist`); `position` 0 or more.
+
+**Tree rules** are checked inside one transaction that first takes
+`pg_advisory_xact_lock(treeLockKey)` (`treeLockKey` in `categories.go`, the
+ASCII of "categori"). Create, move and delete all take it, so two structural
+changes never interleave and the rules hold however many requests arrive at
+once. Rename takes no lock: it changes one row's name and version.
+
+- depth: a move that would leave any category deeper than 4 (the moved
+  subtree's height counts, not only the moved category), and a create under a
+  depth-4 parent, are 422 on `parent_id`: `would nest categories more than 4
+  levels deep`.
+- cycle: a move under the category itself or one of its descendants is 422 on
+  `parent_id`: `cannot be the category itself or one of its descendants`.
+- a move renumbers the old and the new sibling list from 0, and bumps
+  `version` and `updated_at` of the moved row only. The versioned `UPDATE ...
+  WHERE id = $1 AND version = $2` runs after the checks, on a row this
+  transaction already holds with `for no key update` (a product insert can
+  still check its foreign key to the category); a stale version is a 409 and
+  the whole transaction is rolled back.
+- delete closes the gap among the remaining siblings; the `on delete
+  restrict` keys from children and from products refuse the rest.
+
+**Lock order** (also for any code that later touches `categories`): the
+categories advisory lock first, then row locks on `categories`. Nothing else
+is locked in these transactions.
 
 ## Database timeout
 
