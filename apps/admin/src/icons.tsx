@@ -1,10 +1,21 @@
 // Drawn here because `@ant-design/icons` is not a dependency of this app. Each
 // icon is on a 16 by 16 grid and takes the text colour. A filled icon is one
 // path; an outline icon is strokes of 1.5 on the same grid, like Ant Design's
-// outlined family.
-export function Icon({ path, outline }: { path: string; outline?: boolean }) {
+// outlined family. `className` is passed on: Ant Design's `Menu` clones its
+// item icon with the class `ant-menu-item-icon`, which is what its collapsed
+// sider hides the label next to; an icon that drops it leaves the label showing.
+export function Icon({
+  path,
+  outline,
+  className,
+}: {
+  path: string;
+  outline?: boolean;
+  className?: string;
+}) {
   return (
     <svg
+      className={className}
       aria-hidden="true"
       focusable="false"
       viewBox="0 0 16 16"
@@ -43,6 +54,17 @@ export const gridPath =
 export const truckPath =
   "M1.5 3.75h8v7h-8zM9.5 6.5h2.6l2.4 2.5v1.75h-5M3 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0ZM10 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0Z";
 
+// A folder holding a small branch: the categories tree.
+export const folderTreePath =
+  "M1.75 3.25h4.25l1.25 1.5h7v8h-12.5zM4.5 7.25v3.25h3M4.5 8.75h3";
+
+// Filled icons: six dots as a drag handle, three as "more".
+export const dragHandlePath =
+  "M6 2.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5ZM10 2.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5ZM6 6.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5ZM10 6.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5ZM6 10.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5ZM10 10.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5Z";
+export const morePath =
+  "M3 6.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5ZM8 6.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5ZM13 6.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5Z";
+
 // The sider's icons, as Refine's resource `meta.icon` wants them.
 export const dashboardIcon = <Icon path={gridPath} outline />;
 export const supplierIcon = <Icon path={truckPath} outline />;
+export const categoryIcon = <Icon path={folderTreePath} outline />;

@@ -79,7 +79,7 @@ and `purchase_orders` also carry a human-readable number (below).
 | `staff` | email (unique), name, password_hash, is_active, locale | Admin users |
 | `roles` | name, permissions (list of `resource:action`) | |
 | `staff_branches` | staff_id, branch_id, role_id | Role is per branch |
-| `categories` | name, parent_id (nullable), position | Tree, max depth 4 |
+| `categories` | name, parent_id (nullable), position | Tree, max depth 4 (a root is depth 1). `position` is the 0-based index among siblings, kept contiguous by the API |
 | `products` | sku (unique), name, category_id, status (draft, active, archived), price, cost_price, image_upload_id | Global across branches |
 | `product_variants` | product_id, sku (unique), name, price_delta | Edited inside the product form |
 | `suppliers` | name, phone, email | |
@@ -118,6 +118,11 @@ and `purchase_orders` also carry a human-readable number (below).
    database refuses.
 10. In production the application's database role must not own the tables and
     must not hold `TRUNCATE`, because the append-only triggers cover neither.
+11. The category tree is at most 4 levels deep and has no cycle. Every create,
+    move and delete of a category runs in one transaction that first takes one
+    advisory lock, so two structural changes never interleave; the lock is
+    taken before any row lock on `categories`, and nothing else is locked.
+    A move renumbers the old and the new sibling list from 0.
 
 ## 5. API conventions
 
@@ -247,7 +252,7 @@ issue; until then `MAILER=none` (default) logs that mail is not configured and
 | `GET /dashboard/sales-series?from&to&bucket=day` | `useCustom` |
 | `POST /uploads` (multipart, images only, 5 MB) | upload field |
 | `GET /categories/tree` | tree view |
-| `PATCH /categories/reorder` with `{ id, parent_id, position }` | drag and drop |
+| `POST /categories/{id}/move` with `{ parent_id, position, version }` | drag and drop, `Move up` / `Move down`, `Move to…` (`useCustomMutation`) |
 
 ### 5.8 Realtime
 

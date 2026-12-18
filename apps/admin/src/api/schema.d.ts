@@ -290,6 +290,138 @@ export interface paths {
         patch: operations["updateSupplier"];
         trace?: never;
     };
+    "/api/v1/categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List categories (flat)
+         * @description A flat list for selects and lookups; `GET /api/v1/categories/tree` is the
+         *     nested one. Page mode (`page`, `per_page`, `sort`, `filters`) answers
+         *     `{data, total}`; the default order is `name`. `ids` (many mode) answers
+         *     `{data}` with exactly those categories, ordered by id, and takes no
+         *     other list parameter. Sortable: `name`, `position`, `created_at`,
+         *     `updated_at`. Filterable: those and `parent.id` (`eq`, `ne`, `in`,
+         *     `nin`, `null` for the roots, `nnull` for the rest). Cursor mode is not
+         *     offered. Any signed-in staff member may call it for now; roles come with
+         *     the permissions work.
+         */
+        get: operations["listCategories"];
+        put?: never;
+        /**
+         * Create a category
+         * @description The category becomes the last child of `parent_id`, or the last root
+         *     when `parent_id` is absent or `null`. `name` is required, 1 to 100
+         *     characters after trimming, with no control character (U+0000 to
+         *     U+001F, U+007F). A `parent_id` that is not a uuid is 422 `must be a
+         *     valid id`, one that does not exist `does not exist`, and one that is
+         *     already at depth 4 `would nest categories more than 4 levels deep`.
+         */
+        post: operations["createCategory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/categories/tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The whole category tree
+         * @description Every category, nested: `{data: [node, ...]}` with the roots ordered by
+         *     `position` and then `name`, and each node holding its `children` in the
+         *     same order. `product_count` is the number of products directly in the
+         *     category, not in its subcategories. Not paged; more than 5000
+         *     categories is a 500, a guard and not a feature.
+         */
+        get: operations["getCategoryTree"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/categories/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The category's id (uuid, the 36-character form). */
+                id: components["parameters"]["CategoryId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one category
+         * @description A malformed id is a 404 too, since no such record can exist.
+         */
+        get: operations["getCategory"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a category
+         * @description Takes no `version`. A category that has subcategories or products is
+         *     409 `record is in use` and stays. The positions of the remaining
+         *     siblings are renumbered from 0.
+         */
+        delete: operations["deleteCategory"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a category
+         * @description Changes the name only; `parent_id` or `position` in the body is a 400
+         *     (unknown field): moving has its own endpoint. `version` is required
+         *     and must be the one the client read; a stale one is 409 `record was
+         *     changed by someone else` and nothing is changed. The name follows the
+         *     rules of `createCategory`.
+         */
+        patch: operations["renameCategory"];
+        trace?: never;
+    };
+    "/api/v1/categories/{id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The category's id (uuid, the 36-character form). */
+                id: components["parameters"]["CategoryId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move or reorder a category
+         * @description Puts the category under `parent_id` (`null` is the top level) at index
+         *     `position` among its new siblings, counted from 0 and clamped to the end
+         *     when larger. With the parent it already has, it reorders. The
+         *     positions of the old and the new sibling lists are renumbered from 0,
+         *     and only the moved category gets a new `version` and `updated_at`.
+         *     `parent_id`, `position` and `version` are all required; a stale
+         *     `version` is 409. Under the category itself or one of its descendants
+         *     is 422 on `parent_id` (`cannot be the category itself or one of its
+         *     descendants`), and so is a move that would leave any category deeper
+         *     than 4 levels (`would nest categories more than 4 levels deep`). A
+         *     refused move changes nothing. Structural changes (create, move,
+         *     delete) run one at a time.
+         */
+        post: operations["moveCategory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -458,6 +590,102 @@ export interface components {
             phone?: string | null;
             /** @description `null` or blank clears it. */
             email?: string | null;
+        };
+        Category: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * Format: uuid
+             * @description `null` for a root.
+             */
+            parent_id: string | null;
+            /**
+             * Format: int32
+             * @description The 0-based index among the categories with the same parent.
+             */
+            position: number;
+            /**
+             * Format: int32
+             * @description Send it back with `renameCategory` and `moveCategory`.
+             */
+            version: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CategoryNode: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /**
+             * Format: uuid
+             * @description `null` for a root.
+             */
+            parent_id: string | null;
+            /** Format: int32 */
+            position: number;
+            /** Format: int32 */
+            version: number;
+            /**
+             * Format: int32
+             * @description Products directly in this category, not in its subcategories.
+             */
+            product_count: number;
+            /** @description The subcategories, by `position` and then `name`. */
+            children: components["schemas"]["CategoryNode"][];
+        };
+        CategoryTree: {
+            /** @description The roots, by `position` and then `name`. */
+            data: components["schemas"]["CategoryNode"][];
+        };
+        CategoryResponse: {
+            data: components["schemas"]["Category"];
+        };
+        /** @description Page mode. */
+        CategoryList: {
+            data: components["schemas"]["Category"][];
+            total: number;
+        };
+        /** @description Many mode (`ids`). */
+        CategoryMany: {
+            data: components["schemas"]["Category"][];
+        };
+        CategoryCreate: {
+            /** @description Required, 1 to 100 characters after trimming. */
+            name: string;
+            /**
+             * Format: uuid
+             * @description The parent; absent or `null` for a root. The new category goes last among its siblings.
+             */
+            parent_id?: string | null;
+        };
+        CategoryRename: {
+            /** @description Required, 1 to 100 characters after trimming. */
+            name: string;
+            /**
+             * Format: int32
+             * @description The `version` the client read.
+             */
+            version: number;
+        };
+        CategoryMove: {
+            /**
+             * Format: uuid
+             * @description The new parent; `null` for the top level.
+             */
+            parent_id: string | null;
+            /**
+             * Format: int64
+             * @description Index among the new siblings, from 0; larger than the last index means last.
+             */
+            position: number;
+            /**
+             * Format: int32
+             * @description The `version` the client read.
+             */
+            version: number;
         };
     };
     responses: {
@@ -652,6 +880,8 @@ export interface components {
         CsrfToken: string;
         /** @description The supplier's id (uuid, the 36-character form). */
         SupplierId: string;
+        /** @description The category's id (uuid, the 36-character form). */
+        CategoryId: string;
         /**
          * @description The active branch (uuid, the 36-character form). A branch the staff
          *     member does not belong to, or an inactive one, is 403; a missing or
@@ -1187,6 +1417,283 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SupplierResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listCategories: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Page number, from 1 (default 1), page mode only. `(page - 1) * per_page`
+                 *     above 100000 is a 422: page deeper through filters or the cursor.
+                 */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page, 1 to 100 (default 20). `0` is not allowed. */
+                per_page?: components["parameters"]["PerPage"];
+                /**
+                 * @description Page mode only. Comma-separated fields, `-` prefix for descending, for
+                 *     example `-created_at,name`. At most 3 keys, each sortable for the
+                 *     resource, no repeats. The id is always the last key, so pages never
+                 *     overlap.
+                 */
+                sort?: components["parameters"]["Sort"];
+                /**
+                 * @description The JSON of Refine's `CrudFilters` array, URL-encoded. At most 8192
+                 *     bytes, groups nested at most 3 deep, at most 20 conditions, string
+                 *     values at most 200 characters, `in`/`nin` lists of 1 to 100 items, no
+                 *     empty group, no keys other than `field`, `operator` and `value`. The top
+                 *     level is AND. Each resource declares which fields and operators it
+                 *     accepts; anything else is a 422 on `filters`.
+                 */
+                filters?: components["parameters"]["Filters"];
+                /**
+                 * @description Many mode (`getMany`): 1 to 100 comma-separated uuids, duplicates
+                 *     removed; no other list parameter. Rows come back ordered by id.
+                 */
+                ids?: components["parameters"]["Ids"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of categories with the total, or the categories asked for by `ids`. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryList"] | components["schemas"]["CategoryMany"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            405: components["responses"]["MethodNotAllowed"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    createCategory: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryCreate"];
+            };
+        };
+        responses: {
+            /** @description The category as stored. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            405: components["responses"]["MethodNotAllowed"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getCategoryTree: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tree. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryTree"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            405: components["responses"]["MethodNotAllowed"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getCategory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The category's id (uuid, the 36-character form). */
+                id: components["parameters"]["CategoryId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The category. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    deleteCategory: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                /** @description The category's id (uuid, the 36-character form). */
+                id: components["parameters"]["CategoryId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deleted category. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    renameCategory: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                /** @description The category's id (uuid, the 36-character form). */
+                id: components["parameters"]["CategoryId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryRename"];
+            };
+        };
+        responses: {
+            /** @description The category after the rename. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    moveCategory: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                /** @description The category's id (uuid, the 36-character form). */
+                id: components["parameters"]["CategoryId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryMove"];
+            };
+        };
+        responses: {
+            /** @description The moved category, with its new `parent_id`, `position` and `version`. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CategoryResponse"];
                 };
             };
             400: components["responses"]["BadRequest"];

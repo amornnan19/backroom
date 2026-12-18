@@ -94,7 +94,7 @@ To try it:
 
 - Permissions and branch switching (#20 to #22), invitations (#24).
 - i18n (copy is English for now).
-- Resources other than suppliers.
+- Resources other than suppliers and categories.
 
 ## Suppliers (the pattern for the next resources)
 
@@ -168,6 +168,60 @@ supplier` button.
 - In tests antd gives every dialog the id `test-id`, so a drawer is found by
   its title text, not by `getByRole("dialog", { name })`, which would match
   nothing and pass an absence check for the wrong reason.
+
+## Categories (the tree screen)
+
+`/categories` (`src/pages/categories/`) is the first screen that is not a
+table.
+
+- `index.tsx`: Ant Design `Tree` over `GET /categories/tree` (`useCustom`; the
+  response is one nested array, not a list), every node expanded the first time
+  it is seen, `blockNode`. A row is the name, `3 products` / `1 product` (nothing
+  for 0; the total of the whole branch, summed in the client from the API's
+  direct counts) and a `More` button (`Actions for <name>`) that opens
+  `Add subcategory`, `Rename`, `Move up`, `Move down`, `Move to…` and
+  `Delete`. A disabled item says why on a second line of the item (no tooltip: a touch user cannot hover). The empty state, the load
+  failure (with `Retry`, last tree kept) and the 401 end of session follow
+  suppliers.
+- `tree.ts` holds the rules the API owns, repeated so that a move the API would
+  refuse is refused without a request (a warning notification) and so that a
+  move that will be accepted can be shown at once: depth, "under itself or a
+  descendant", `moved` and `renamed` (the tree as the API will have it), and
+  `dropTarget` (what an Ant Design `onDrop` means: onto an expanded node
+  that has children is its first child, because rc-tree reports the gap under
+  it that way and Ant Design draws the line at that slot; onto a leaf or a
+  collapsed node is its last child; between nodes is a position among the
+  siblings that stay). The page also gives `Tree` an `allowDrop` built from the
+  same `refusal`, so no line is drawn where a drop would be refused.
+- **Rename and every move are optimistic.** Refine's `optimistic` mode rewrites
+  the caches of the `categories` resource, and the tree is not one of them
+  (it is a custom query), so the page keeps an `overlay`: the tree as it will
+  be, shown in place of the loaded one until the request has settled and the
+  tree has been read again. On failure the overlay is dropped (back to the last
+  server state), the tree is read again, and a notification says
+  `Could not rename category` / `Could not move category` with the API's reason.
+  One change at a time (`busy`): while one is in flight the menu items that
+  would start another are disabled, `Save` and `Move` are loading and dragging
+  is off, so a rollback is always back to what the server has. Create and
+  delete are pessimistic.
+- Moving, three ways, all `POST /categories/{id}/move` (`useCustomMutation`):
+  drag and drop at 576 px and wider (`draggable` with a handle; below that
+  dragging is off), `Move up` / `Move down`, and `Move to…` (a `TreeSelect` of
+  parents; the category itself, what is under it and parents that would go past
+  4 levels are disabled). A move to another parent goes last among its new
+  siblings.
+- `name-modal.tsx` is the one-field dialog for creating a category, creating a
+  subcategory and renaming one: a plain `Modal` and `Form` with
+  Refine's `useCreate` / `useUpdate`, not `useModalForm` (a rename must stay
+  open while its optimistic request is on the way, to show a 422 on the field
+  or the 409 alert with `Reload`). Delete asks with `modal.confirm`.
+- Focus: the tree is a tab stop (arrow keys move through it); every action is
+  in the `More` menu; focus returns to the row's `More` button when a dialog
+  closes and to the moved row after a move.
+- In tests jsdom never finishes a CSS animation, so `endMotion` in
+  `categories.test.tsx` ends the ones running before a dialog or a menu is
+  looked for, and the page's `Tree` is wrapped (`vi.mock("antd")`) so a test can
+  hand `onDrop` the information Ant Design would.
 
 ## No third-party requests
 
