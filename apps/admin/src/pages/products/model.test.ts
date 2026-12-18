@@ -102,6 +102,7 @@ describe("toWire", () => {
     values.price = "1,290.5";
     values.variants[1]!.price_delta = "";
     expect(toWire(values)).toEqual({
+      image_upload_id: null,
       name: "Oxford",
       sku: "SHIRT-1",
       category_id: values.category_id,
@@ -152,6 +153,24 @@ describe("patchBody", () => {
       name: "New",
       cost_price: 100,
     });
+  });
+
+  it("sends the image only when it changed, and null when it was removed", () => {
+    const image = { id: "0194a8f0-0000-7000-8000-000000000401", url: "/u" };
+    const withImage = valid();
+    withImage.image = image;
+    expect(patchBody(toWire(withImage)!, saved)).toEqual({
+      image_upload_id: image.id,
+    });
+    const savedWithImage = toWire(withImage)!;
+    expect(patchBody(savedWithImage, savedWithImage)).toBeUndefined();
+    expect(patchBody(toWire(valid())!, savedWithImage)).toEqual({
+      image_upload_id: null,
+    });
+    // The same upload with another url is not a change.
+    const sameUpload = valid();
+    sameUpload.image = { ...image, url: "/other" };
+    expect(patchBody(toWire(sameUpload)!, savedWithImage)).toBeUndefined();
   });
 
   it("holds the whole variants array, ids first, when any variant differs", () => {
@@ -218,6 +237,19 @@ describe("sortServerErrors", () => {
     expect(rest).toEqual([]);
   });
 
+  it("puts the image's error on the image, in a sentence of its own", () => {
+    const { fields, rest } = sortServerErrors(
+      {
+        statusCode: 422,
+        message: "Validation failed",
+        errors: { image_upload_id: ["does not exist"] },
+      },
+      [],
+    );
+    expect(fields).toEqual({ image: "The image does not exist." });
+    expect(rest).toEqual([]);
+  });
+
   it("leaves what has no field to the alert", () => {
     const { fields, rest } = sortServerErrors(
       {
@@ -252,6 +284,14 @@ describe("changedPaths", () => {
       "name",
       `variants.${after.variants[1]!.key}.sku`,
     ]);
+  });
+
+  it("names the image when the upload differs", () => {
+    const before = valid();
+    const after = valid();
+    after.image = { id: "0194a8f0-0000-7000-8000-000000000401", url: "/u" };
+    expect(changedPaths(before, after)).toEqual(["image"]);
+    expect(changedPaths(after, { ...after })).toEqual([]);
   });
 });
 

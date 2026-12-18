@@ -18,6 +18,7 @@ import {
   type FormValues,
 } from "./model";
 import { CategorySelect } from "./category-select";
+import { ImageField, imageMessages } from "./image-field";
 
 // The fields of the product form, shared by the create and the edit page. The
 // page owns the `Form` and the values; the errors come from the page too
@@ -27,6 +28,10 @@ type Props = {
   values: FormValues;
   error: (path: string) => string | undefined;
   choices: CategoryChoices;
+  // The image field tells the page when a file is on its way, and when the
+  // session ended under an upload.
+  onImageBusyChange: (busy: boolean) => void;
+  onSessionEnded: () => void;
 };
 
 // A text input that upper-cases what is typed, keeping the caret where it was:
@@ -53,7 +58,13 @@ function SkuInput({ onChange, ...rest }: InputProps) {
   );
 }
 
-export function ProductFields({ values, error, choices }: Props) {
+export function ProductFields({
+  values,
+  error,
+  choices,
+  onImageBusyChange,
+  onSessionEnded,
+}: Props) {
   const rows = values.variants.length;
   // Tells a screen reader which field the message is about.
   const invalid = (path: string) =>
@@ -67,6 +78,13 @@ export function ProductFields({ values, error, choices }: Props) {
   return (
     <>
       <Typography.Title level={4}>Details</Typography.Title>
+      <Form.Item label="Image" name="image" extra={imageMessages.hint}>
+        <ImageField
+          message={error("image")}
+          onBusyChange={onImageBusyChange}
+          onSessionEnded={onSessionEnded}
+        />
+      </Form.Item>
       <Form.Item label="Name" name="name" required {...status("name")}>
         <Input autoComplete="off" {...invalid("name")} />
       </Form.Item>

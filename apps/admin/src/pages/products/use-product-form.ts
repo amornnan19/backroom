@@ -22,6 +22,8 @@ type Reported = { path: string; message: string; sent: string };
 export function useProductForm(initial: FormValues, mode: "create" | "edit") {
   const [form] = Form.useForm<FormValues>();
   const [values, setValues] = useState<FormValues>(initial);
+  // A file is on its way to the API: the product cannot be saved meanwhile.
+  const [uploading, setUploading] = useState(false);
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   // Set by a create that was tried: every error is shown from then on.
   const [attempted, setAttempted] = useState(false);
@@ -104,6 +106,8 @@ export function useProductForm(initial: FormValues, mode: "create" | "edit") {
   return {
     form,
     values,
+    uploading,
+    setUploading,
     problems,
     valid: Object.keys(problems).length === 0,
     sync,

@@ -36,3 +36,5 @@ export type ProductVariant = Schemas["ProductVariant"];
 export type ProductCreate = Schemas["ProductCreate"];
 export type ProductUpdate = Schemas["ProductUpdate"];
 export type ProductVariantInput = Schemas["ProductVariantInput"];
+export type ProductImage = Schemas["ProductImage"];
+export type UploadResponse = Schemas["UploadResponse"];

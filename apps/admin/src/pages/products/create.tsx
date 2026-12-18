@@ -40,7 +40,8 @@ export function ProductCreatePage() {
   // The id of the product once it has been created.
   const [created, setCreated] = useState<string>();
 
-  const dirty = JSON.stringify(pf.values) !== JSON.stringify(initial);
+  const dirty =
+    pf.uploading || JSON.stringify(pf.values) !== JSON.stringify(initial);
   useLeaveGuard(dirty && created === undefined && !session.ended);
 
   // The way to the new product's page is taken once the guard is down: a
@@ -52,6 +53,10 @@ export function ProductCreatePage() {
   }, [created, warnWhen, navigate]);
 
   async function submit() {
+    // The button is disabled meanwhile; Enter in a field could still submit.
+    if (pf.uploading) {
+      return;
+    }
     const current = pf.sync();
     const wire = toWire(current);
     if (!wire) {
@@ -72,6 +77,9 @@ export function ProductCreatePage() {
           status: wire.status,
           price: wire.price,
           cost_price: wire.cost_price,
+          ...(wire.image_upload_id !== null
+            ? { image_upload_id: wire.image_upload_id }
+            : {}),
           variants: variantInputs(wire.variants),
         },
         invalidates: [],
@@ -146,12 +154,28 @@ export function ProductCreatePage() {
             values={pf.values}
             error={pf.error}
             choices={choices}
+            onImageBusyChange={pf.setUploading}
+            onSessionEnded={session.markEnded}
           />
           <div style={{ marginTop: 24 }}>
             <Space>
               <Button onClick={() => navigate("/products")}>Cancel</Button>
-              <Button type="primary" htmlType="submit" loading={saving}>
+              <Button
+                type="primary"
+                htmlType="submit"
+                loading={saving}
+                disabled={pf.uploading}
+                className={pf.uploading ? "backroom-two-line" : ""}
+              >
                 Create product
+                {pf.uploading ? (
+                  <Typography.Text
+                    type="secondary"
+                    className="backroom-menu-reason"
+                  >
+                    Wait for the image to finish uploading
+                  </Typography.Text>
+                ) : null}
               </Button>
             </Space>
           </div>

@@ -41,14 +41,23 @@ export function sentence(text: string): string {
   return /[.!?]$/.test(capitalised) ? capitalised : `${capitalised}.`;
 }
 
-// The first message the API gave for one field of a 422, as a sentence.
-export function fieldMessage(
+// The first message the API gave for one field of a 422, as it sent it.
+export function rawFieldMessage(
   error: RequestError,
   field: string,
 ): string | undefined {
   const messages = error.errors?.[field];
   const first = Array.isArray(messages) ? messages[0] : messages;
-  return typeof first === "string" ? sentence(first) : undefined;
+  return typeof first === "string" ? first : undefined;
+}
+
+// The same, as a sentence.
+export function fieldMessage(
+  error: RequestError,
+  field: string,
+): string | undefined {
+  const first = rawFieldMessage(error, field);
+  return first === undefined ? undefined : sentence(first);
 }
 
 // What to tell the user about a request that failed in a way the screen has no

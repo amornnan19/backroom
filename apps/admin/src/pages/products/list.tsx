@@ -48,6 +48,7 @@ import {
   filterPath,
   Icon,
   plusPath,
+  productIcon,
   searchPath,
 } from "../../icons";
 import { formatBaht } from "../../money";
@@ -64,6 +65,27 @@ import {
 } from "./filters";
 import { statuses } from "./model";
 import { mergeSorters, sortSummary, type TableSorter } from "./sorters";
+
+// The product's image at 40 by 40 px, or a neutral block when it has none. It
+// is decoration beside the name, so it has no text of its own.
+function Thumbnail({ image }: { image: ProductListItem["image"] }) {
+  // The file can be gone while the row says there is an image: that shows as
+  // no image, not as a broken one.
+  const [failedUrl, setFailedUrl] = useState<string>();
+  return image && failedUrl !== image.url ? (
+    <img
+      className="backroom-thumb"
+      src={image.url}
+      alt=""
+      loading="lazy"
+      onError={() => setFailedUrl(image.url)}
+    />
+  ) : (
+    <span className="backroom-thumb backroom-thumb-empty" aria-hidden="true">
+      {productIcon}
+    </span>
+  );
+}
 
 const searchDelayMs = 300;
 const undoWindowMs = 5000;
@@ -584,16 +606,24 @@ export function ProductListPage() {
   const editTo = (product: ProductListItem) => `/products/${product.id}/edit`;
 
   function nameCell(product: ProductListItem) {
-    return pending[product.id] ? (
-      // On one line, so the row keeps its height and the rows below stay put.
-      <>
-        {product.name}
-        <Typography.Text type="secondary" className="backroom-deleting">
-          Deleting…
-        </Typography.Text>
-      </>
-    ) : (
-      <Link to={editTo(product)}>{product.name}</Link>
+    return (
+      <span className="backroom-name-cell">
+        <Thumbnail image={product.image} />
+        <span>
+          {pending[product.id] ? (
+            // On one line, so the row keeps its height and the rows below
+            // stay put.
+            <>
+              {product.name}
+              <Typography.Text type="secondary" className="backroom-deleting">
+                Deleting…
+              </Typography.Text>
+            </>
+          ) : (
+            <Link to={editTo(product)}>{product.name}</Link>
+          )}
+        </span>
+      </span>
     );
   }
 

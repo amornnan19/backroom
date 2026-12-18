@@ -520,6 +520,68 @@ export interface paths {
         patch: operations["updateProduct"];
         trace?: never;
     };
+    "/api/v1/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload an image
+         * @description A `multipart/form-data` request whose first part named `file` is the
+         *     image. The type is decided from the first bytes of the content, never
+         *     from the part's `Content-Type` or file name: `image/jpeg`, `image/png`
+         *     and `image/webp` are accepted, anything else (SVG and GIF included) is
+         *     422. The file name the client sent is never stored, logged or
+         *     returned; the server stores the file under `<id>.<jpg|png|webp>`. At
+         *     most 5 MiB (5 * 1024 * 1024 bytes) of content; the whole request is
+         *     capped a little above that and a larger one is refused without being
+         *     read to the end. Every refusal is a 422 on `file`: `is required` (no
+         *     `file` part, an empty file, or a body that is not a multipart message),
+         *     `is too large`, or `must be a JPEG, PNG or WebP image`. Further `file`
+         *     parts are ignored. Any signed-in staff member may upload for now;
+         *     roles come later. Nothing deletes an upload, and one that no product
+         *     refers to stays. The whole request has 2 minutes to arrive, longer than
+         *     the server's usual limit; a body still unfinished then is a 408
+         *     `request timeout`.
+         */
+        post: operations["createUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/uploads/{id}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The upload's id (uuid, the 36-character form). */
+                id: components["parameters"]["UploadId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Read an uploaded image
+         * @description The bytes of the image, found by the upload's id alone: no route takes
+         *     a path or a file name. A malformed id is a 404 too, and so is a row
+         *     whose file is gone. Range and conditional requests are answered as
+         *     usual for a file (206, 304, 416). Any signed-in staff member may read
+         *     any upload for now.
+         */
+        get: operations["getUploadContent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -790,6 +852,15 @@ export interface components {
             id: string;
             name: string;
         };
+        ProductImage: {
+            /**
+             * Format: uuid
+             * @description The upload's id.
+             */
+            id: string;
+            /** @description Where the image is read from (`getUploadContent`), `/api/v1/uploads/<id>/content`. */
+            url: string;
+        };
         ProductListItem: {
             /** Format: uuid */
             id: string;
@@ -808,6 +879,8 @@ export interface components {
              */
             cost_price: number;
             category: components["schemas"]["ProductCategory"];
+            /** @description The product's image, or `null`. */
+            image: components["schemas"]["ProductImage"] | null;
             /** Format: int32 */
             variant_count: number;
             /**
@@ -851,6 +924,8 @@ export interface components {
              */
             cost_price: number;
             category: components["schemas"]["ProductCategory"];
+            /** @description The product's image, or `null`. */
+            image: components["schemas"]["ProductImage"] | null;
             /** Format: int32 */
             variant_count: number;
             /**
@@ -918,6 +993,13 @@ export interface components {
              * @description Satang, 0 to 99,999,999,999; defaults to 0.
              */
             cost_price?: number;
+            /**
+             * Format: uuid
+             * @description An upload made with `createUpload`; absent or `null` means no
+             *     image. 422 `does not exist` when no such upload exists, and `is
+             *     not valid` when it is not a uuid.
+             */
+            image_upload_id?: string | null;
             variants: components["schemas"]["ProductVariantInput"][];
         };
         ProductUpdate: {
@@ -950,8 +1032,43 @@ export interface components {
              * @description Satang, 0 to 99,999,999,999; never `null`.
              */
             cost_price?: number;
+            /**
+             * Format: uuid
+             * @description Absent leaves the image alone, an upload's id sets it, and `null`
+             *     removes it (the upload itself stays). 422 `does not exist` or `is
+             *     not valid` as in `createProduct`.
+             */
+            image_upload_id?: string | null;
             /** @description The complete new set of variants; see the operation. */
             variants?: components["schemas"]["ProductVariantInput"][];
+        };
+        UploadCreate: {
+            /**
+             * Format: binary
+             * @description The image, JPEG, PNG or WebP, at most 5 MiB.
+             */
+            file: string;
+        };
+        Upload: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description The type found from the content.
+             * @enum {string}
+             */
+            mime: "image/jpeg" | "image/png" | "image/webp";
+            /**
+             * Format: int64
+             * @description Bytes.
+             */
+            size: number;
+            /** @description Where the image is read from (`getUploadContent`), `/api/v1/uploads/<id>/content`. */
+            url: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        UploadResponse: {
+            data: components["schemas"]["Upload"];
         };
     };
     responses: {
@@ -1032,6 +1149,16 @@ export interface components {
         };
         /** @description The body is larger than 1 MiB. */
         PayloadTooLarge: {
+            headers: {
+                "X-Request-Id": components["headers"]["RequestId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description The request body did not arrive in time (`request timeout`). */
+        RequestTimeout: {
             headers: {
                 "X-Request-Id": components["headers"]["RequestId"];
                 [name: string]: unknown;
@@ -1150,6 +1277,8 @@ export interface components {
         CategoryId: string;
         /** @description The product's id (uuid, the 36-character form). */
         ProductId: string;
+        /** @description The upload's id (uuid, the 36-character form). */
+        UploadId: string;
         /**
          * @description The active branch (uuid, the 36-character form). A branch the staff
          *     member does not belong to, or an inactive one, is 403; a missing or
@@ -2180,6 +2309,85 @@ export interface operations {
             413: components["responses"]["PayloadTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    createUpload: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["UploadCreate"];
+            };
+        };
+        responses: {
+            /** @description The upload as stored. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            405: components["responses"]["MethodNotAllowed"];
+            408: components["responses"]["RequestTimeout"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getUploadContent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The upload's id (uuid, the 36-character form). */
+                id: components["parameters"]["UploadId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image, with the type it was stored as. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    /** @description Always `nosniff`. */
+                    "X-Content-Type-Options": "nosniff";
+                    /** @description Always `default-src 'none'; sandbox`. */
+                    "Content-Security-Policy": string;
+                    /** @description Always `inline`. */
+                    "Content-Disposition": "inline";
+                    /** @description Always `same-origin`. */
+                    "Cross-Origin-Resource-Policy": "same-origin";
+                    /** @description Always `private, max-age=31536000, immutable`, because an upload never changes. */
+                    "Cache-Control": string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "image/webp": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
