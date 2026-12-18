@@ -31,7 +31,8 @@ repeat. The repository is public: no real credentials or personal data, and
   version = $n`. Only when it affects 0 rows, look up `exists` in the same
   transaction with the same tenant filter, then `httpx.UpdateOutcome`. Never
   pre-check; never drop the tenant filter (another branch's record is a 404).
-- Status columns change only through the transition endpoints.
+- The status of an order or a purchase order changes only through its
+  transition endpoint. A product's status is an ordinary field.
 - Category tree changes (create, move, delete) take the categories advisory
   lock first, then row locks on `categories`; nothing else is locked in those
   transactions. `position` is a 0-based index among siblings and stays
