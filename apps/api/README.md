@@ -3,8 +3,8 @@
 Go API for the back office app. This is the skeleton: configuration, logging,
 a PostgreSQL pool, health endpoints, graceful shutdown, the database schema
 (migrations and sqlc), session authentication (`/api/v1/auth`), suppliers
-(`/api/v1/suppliers`) and the category tree (`/api/v1/categories`). The other
-resources come in later issues.
+(`/api/v1/suppliers`), the category tree (`/api/v1/categories`) and products with
+their variants (`/api/v1/products`). The other resources come in later issues.
 
 See [docs/spec.md](../../docs/spec.md): section 3 (stack), section 4 (domain
 model and rules), section 5 (API conventions), section 9 (tests).
@@ -344,6 +344,68 @@ once. Rename takes no lock: it changes one row's name and version.
 **Lock order** (also for any code that later touches `categories`): the
 categories advisory lock first, then row locks on `categories`. Nothing else
 is locked in these transactions.
+
+## Products (`internal/products`)
+
+Products and their variants, read and written as one document. Global (no
+branch), behind `(*auth.Handler).Authenticated` like suppliers, and with no
+permission check yet (`TODO(#21, #22)`). **Until field-level permissions
+arrive, `cost_price` is returned to, filterable by and sortable by every
+signed-in staff member.** When it is hidden without `products:view_cost`, the
+field must also be left out of the `Resource` passed to `listquery.Parse`.
+
+| Endpoint | Behaviour |
+|---|---|
+| `GET /products` | 200 `{data, total}` in page mode, default order `name`; `?ids=` answers `{data}`. Sortable: `sku`, `name`, `status`, `price`, `cost_price`, `category.name`, `created_at`, `updated_at`. Filterable: those and `category.id`. A row has `variant_count`, not the variants. |
+| `GET /products/{id}` | 200 `{data}` with `variants` (by SKU); 404 for a missing or non-canonical id. |
+| `POST /products` | 201 `{data}`: the product and its 1 to 50 variants, one transaction. |
+| `PATCH /products/{id}` | 200 `{data}`. Partial, with a required `version`; a stale one is 409 `record was changed by someone else`. |
+| `DELETE /products/{id}` | 200 `{data}`. Only a `draft`: another status is 409 `only draft products can be deleted`; a draft whose variants stock or an order refers to is 409 `record is in use`. |
+
+`data` is `id`, `sku`, `name`, `status` (`draft`, `active`, `archived`),
+`price` and `cost_price` (integer satang), `category` (`{id, name}`),
+`variant_count`, `version`, `created_at`, `updated_at`, and on a single
+product `variants`: `{id, sku, name, price_delta, version}`. `status` is an
+ordinary field set through `PATCH`; the rule that status changes only through
+a transition endpoint is about orders and purchase orders.
+
+- Validation (422, after trimming): a SKU (product or variant) is upper-cased,
+  1 to 64 characters of letters, digits and hyphens starting with a letter or
+  digit (the pattern is checked before upper-casing, so `ı` and `ſ` are
+  refused); a product SKU and a variant SKU are separate namespaces and two
+  variants of one request cannot share one (`is repeated` on the second);
+  `name` 1 to 200 characters without control characters; `category_id` a
+  canonical uuid of an existing category (`does not exist` otherwise);
+  `price` and `cost_price` integers from 0 to 99,999,999,999. A variant's
+  `price_delta` is at most 99,999,999,999 in absolute value and `price +
+  price_delta` may not be negative, checked against the price in effect after
+  the update. A field key of a variant is `variants.<n>.<field>`, `n` from 0.
+  A duplicate SKU found by the database is put on the submitted item that
+  collides (`variants.<n>.sku`, found by looking the SKUs up after the failed
+  statement rolled back), and on `variants` when no item can be named.
+- `PATCH`: an absent field is unchanged and none can be `null`. `variants`, when
+  present, is the complete new set: an item with an `id` updates that variant
+  (an id of another product, or one repeated, is 422 on `variants.<n>.id`),
+  an item without one is inserted (an absent `price_delta` is 0), and a
+  variant that is absent is deleted. A variant item cannot carry an `id` on
+  create. The product's `version` and `updated_at` move on every successful
+  update, including one that changes only variants.
+- Order inside the update transaction: the versioned `UPDATE products ... where
+  id = $1 and version = $n` first; only when it affects no row, `exists` (409
+  or 404). Then the variants of the product are locked in ascending id order
+  (`for no key update`), the checks that need the stored rows run (foreign ids, the
+  negative resulting price; lowering `price` alone below a variant's negative
+  difference is 422 on `price`), and only then is a variant row written:
+  deletes, then updates (ascending id, only a variant whose values changed is
+  bumped), then inserts. A variant that stock or an order refers to cannot be
+  deleted: its restrict keys fail with SQLSTATE 23001, answered 409 `record is
+  in use`, and the transaction rolls back, so nothing in the request sticks.
+- Variants of one product can swap or chain SKUs in one request: before the
+  updates, every kept variant whose SKU changes is moved to `~<id>`, a value
+  the SKU pattern refuses, and the final values are then written.
+- The list is `products p join categories c`, with `variant_count` as a
+  correlated subquery: a page costs two statements (rows, total) however many
+  rows it holds.
 
 ## Database timeout
 

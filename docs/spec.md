@@ -325,7 +325,7 @@ check again against the installed version when `apps/admin` is scaffolded.
 | Refine feature | Where it is exercised |
 |---|---|
 | `getList`, server pagination, multi-column sort | Products table |
-| Every filter operator, `or`/`and` groups | Products advanced filter |
+| Filter operators, `or`/`and` groups | Products search and filter panel: `contains`, `or`, `in`, `eq`, `gte`, `lte` and `between`. The full operator set is proven by the API and data-provider tests, not by one screen |
 | `syncWithLocation` | Products, orders tables |
 | `getOne`, `useShow` | Order show page |
 | `getMany`, `useSelect` with server search | Category and supplier pickers |
