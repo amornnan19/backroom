@@ -101,3 +101,17 @@ repeat. The repository is public: no real credentials or personal data, and
 - A screen is not done until it has been driven in a real browser against the
   real API, at 1440 and 390 px wide, with screenshots kept. Unit tests against
   the fake API passed while real defects were visible in the browser.
+- A resource screen follows `src/pages/suppliers`: a table at 576 px and
+  wider, cards below it with each row's actions visible without sideways
+  scrolling; a row being deleted stays in place, dimmed, with an in-row `Undo`
+  that disappears before the request leaves, so an Undo can never be shown as
+  success after the record is gone.
+- When a session ends (a 401 or a sign-out) every cached `["data", …]` query
+  is removed: Refine re-reports a cached query error when the page remounts,
+  and one user must never see another's cached rows.
+- Before each submit clear the errors of every form field, not only those the
+  new 422 names: Ant Design never re-validates a field that has no `rules`.
+- A list keeps its last loaded rows when a reload fails, with the error above
+  them; an empty page past the end moves to the last page.
+- Passing our own `QueryClient` to Refine drops the defaults Refine sets on
+  its own client; they are set again in `App.tsx`.
