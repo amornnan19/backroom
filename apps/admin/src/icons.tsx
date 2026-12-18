@@ -58,6 +58,13 @@ export const truckPath =
 export const folderTreePath =
   "M1.75 3.25h4.25l1.25 1.5h7v8h-12.5zM4.5 7.25v3.25h3M4.5 8.75h3";
 
+// A price tag with its hole: the products.
+export const tagPath =
+  "M2.5 2.5h5.1l6 6a1 1 0 0 1 0 1.4l-3.7 3.7a1 1 0 0 1-1.4 0l-6-6zM5.4 5.4h.01";
+
+// A funnel: the filters.
+export const filterPath = "M2 3h12l-4.5 5.5V13l-3-1.5V8.5z";
+
 // Filled icons: six dots as a drag handle, three as "more".
 export const dragHandlePath =
   "M6 2.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5ZM10 2.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5ZM6 6.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5ZM10 6.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5ZM6 10.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5ZM10 10.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5Z";
@@ -68,3 +75,4 @@ export const morePath =
 export const dashboardIcon = <Icon path={gridPath} outline />;
 export const supplierIcon = <Icon path={truckPath} outline />;
 export const categoryIcon = <Icon path={folderTreePath} outline />;
+export const productIcon = <Icon path={tagPath} outline />;

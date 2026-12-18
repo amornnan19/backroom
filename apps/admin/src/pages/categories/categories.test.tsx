@@ -1874,6 +1874,7 @@ describe("categories", () => {
       expect(items.map((item) => item.textContent)).toEqual([
         "Dashboard",
         "Categories",
+        "Products",
         "Suppliers",
       ]);
       for (const item of items) {

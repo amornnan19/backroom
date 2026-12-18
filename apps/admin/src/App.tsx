@@ -21,8 +21,16 @@ import { ForgotPasswordPage } from "./pages/auth/forgot-password";
 import { LoginPage } from "./pages/auth/login";
 import { ResetPasswordPage } from "./pages/auth/reset-password";
 import { ProfilePage } from "./pages/profile";
-import { categoryIcon, dashboardIcon, supplierIcon } from "./icons";
+import {
+  categoryIcon,
+  dashboardIcon,
+  productIcon,
+  supplierIcon,
+} from "./icons";
 import { CategoriesPage } from "./pages/categories";
+import { ProductCreatePage } from "./pages/products/create";
+import { ProductEditPage } from "./pages/products/edit";
+import { ProductListPage } from "./pages/products/list";
 import { SupplierListPage } from "./pages/suppliers/list";
 import { authProvider, registerDataCache } from "./providers/auth-provider";
 import {
@@ -78,6 +86,13 @@ export default function App() {
                 meta: { label: "Categories", icon: categoryIcon },
               },
               {
+                name: "products",
+                list: "/products",
+                create: "/products/new",
+                edit: "/products/:id/edit",
+                meta: { label: "Products", icon: productIcon },
+              },
+              {
                 name: "suppliers",
                 list: "/suppliers",
                 meta: { label: "Suppliers", icon: supplierIcon },
@@ -103,6 +118,12 @@ export default function App() {
               >
                 <Route index element={<DashboardPage />} />
                 <Route path="/categories" element={<CategoriesPage />} />
+                <Route path="/products" element={<ProductListPage />} />
+                <Route path="/products/new" element={<ProductCreatePage />} />
+                <Route
+                  path="/products/:id/edit"
+                  element={<ProductEditPage />}
+                />
                 <Route path="/suppliers" element={<SupplierListPage />} />
                 <Route path="/profile" element={<ProfilePage />} />
                 <Route path="*" element={<ErrorComponent />} />

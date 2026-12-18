@@ -1,0 +1,162 @@
+import { useCreate, useWarnAboutChange } from "@refinedev/core";
+import {
+  Alert,
+  App as AntdApp,
+  Button,
+  Card,
+  Form,
+  Space,
+  Typography,
+} from "antd";
+import { useEffect, useState } from "react";
+import { useNavigate } from "react-router";
+import type { Product, ProductCreate } from "../../api";
+import { failureMessage, isRequestError } from "../../api/errors";
+import type { RequestError } from "../../api/http";
+import { useCategoryChoices } from "./categories";
+import { ProductFields } from "./fields";
+import { useLeaveGuard, useSessionEnded } from "./guard";
+import { emptyValues, toWire, variantInputs } from "./model";
+import { useProductForm } from "./use-product-form";
+
+const createdKey = "product-create";
+
+export function ProductCreatePage() {
+  const { notification } = AntdApp.useApp();
+  const navigate = useNavigate();
+  const { warnWhen } = useWarnAboutChange();
+  // The session ended (a 401): see `useSessionEnded`.
+  const session = useSessionEnded();
+  const { mutateAsync: createProduct } = useCreate<
+    Product,
+    RequestError,
+    ProductCreate
+  >();
+  const choices = useCategoryChoices();
+  const [initial] = useState(emptyValues);
+  const pf = useProductForm(initial, "create");
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string>();
+  // The id of the product once it has been created.
+  const [created, setCreated] = useState<string>();
+
+  const dirty = JSON.stringify(pf.values) !== JSON.stringify(initial);
+  useLeaveGuard(dirty && created === undefined && !session.ended);
+
+  // The way to the new product's page is taken once the guard is down: a
+  // navigation made in the same breath as the last save would still meet it.
+  useEffect(() => {
+    if (created !== undefined && !warnWhen) {
+      navigate(`/products/${created}/edit`, { replace: true });
+    }
+  }, [created, warnWhen, navigate]);
+
+  async function submit() {
+    const current = pf.sync();
+    const wire = toWire(current);
+    if (!wire) {
+      pf.attempt();
+      pf.focusFirstError();
+      return;
+    }
+    setSaving(true);
+    setProblem(undefined);
+    pf.clearReported();
+    try {
+      const response = await createProduct({
+        resource: "products",
+        values: {
+          sku: wire.sku,
+          name: wire.name,
+          category_id: wire.category_id,
+          status: wire.status,
+          price: wire.price,
+          cost_price: wire.cost_price,
+          variants: variantInputs(wire.variants),
+        },
+        invalidates: [],
+        successNotification: false,
+        errorNotification: session.watch,
+      });
+      notification.success({
+        key: createdKey,
+        message: "Product created.",
+      });
+      setCreated(String(response.data.id));
+    } catch (error) {
+      const failure: RequestError = isRequestError(error)
+        ? error
+        : { statusCode: 0, message: "Network error" };
+      // A 401 was handed to Refine's `onError`: the session ends.
+      if (failure.statusCode === 401) {
+        session.markEnded();
+        return;
+      }
+      if (
+        failure.statusCode === 422 &&
+        pf.report(
+          failure,
+          current,
+          wire.variants.map((variant) => variant.key),
+        )
+      ) {
+        pf.focusFirstError();
+        return;
+      }
+      setProblem(
+        failureMessage(failure, "Could not create the product. Try again."),
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div style={{ maxWidth: 880 }}>
+      <Typography.Title level={2}>New product</Typography.Title>
+      {problem ? (
+        <Alert
+          type="error"
+          showIcon
+          closable
+          message={problem}
+          onClose={() => setProblem(undefined)}
+          style={{ marginBottom: 16 }}
+        />
+      ) : null}
+      {pf.rest.length > 0 ? (
+        <Alert
+          type="error"
+          showIcon
+          message="Could not create the product."
+          description={pf.rest.join(" ")}
+          style={{ marginBottom: 16 }}
+        />
+      ) : null}
+      <Card>
+        <Form
+          form={pf.form}
+          name="product-create"
+          layout="vertical"
+          initialValues={initial}
+          onValuesChange={() => pf.sync()}
+          onFinish={() => void submit()}
+        >
+          <ProductFields
+            values={pf.values}
+            error={pf.error}
+            choices={choices}
+          />
+          <div style={{ marginTop: 24 }}>
+            <Space>
+              <Button onClick={() => navigate("/products")}>Cancel</Button>
+              <Button type="primary" htmlType="submit" loading={saving}>
+                Create product
+              </Button>
+            </Space>
+          </div>
+        </Form>
+      </Card>
+    </div>
+  );
+}

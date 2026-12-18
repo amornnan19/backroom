@@ -1,5 +1,13 @@
 import { vi } from "vitest";
-import type { Category, CategoryNode, Me, Supplier } from "../api";
+import type {
+  Category,
+  CategoryNode,
+  Me,
+  Product,
+  ProductListItem,
+  ProductVariant,
+  Supplier,
+} from "../api";
 
 // A stand-in for the API's authentication endpoints, installed as `fetch`.
 // It records every call and keeps one flag: whether a session exists.
@@ -121,6 +129,141 @@ export function seedCategories(): Category[] {
   ];
 }
 
+// The products the fake API starts with, as the real seed lays them out. Every
+// variant but the belt's has stock or order history (so removing it is a 409
+// `record is in use`), and the cap is a draft that has history: deleting it is
+// a 409 too.
+export const prod = {
+  tshirt: "0194a8f0-0000-7000-8000-0000000000e1",
+  oxford: "0194a8f0-0000-7000-8000-0000000000e2",
+  jeans: "0194a8f0-0000-7000-8000-0000000000e3",
+  tote: "0194a8f0-0000-7000-8000-0000000000e4",
+  cap: "0194a8f0-0000-7000-8000-0000000000e5",
+  belt: "0194a8f0-0000-7000-8000-0000000000e6",
+  missing: "0194a8f0-0000-7000-8000-0000000000ef",
+};
+
+export const variantId = (n: number) =>
+  `0194a8f0-0000-7000-8000-0000000000f${n.toString(16)}`;
+
+export function seedProducts(): Product[] {
+  const variant = (
+    n: number,
+    sku: string,
+    name: string,
+    delta = 0,
+  ): ProductVariant => ({
+    id: variantId(n),
+    sku,
+    name,
+    price_delta: delta,
+    version: 1,
+  });
+  const row = (
+    n: number,
+    id: string,
+    sku: string,
+    name: string,
+    category: string,
+    status: Product["status"],
+    price: number,
+    cost: number,
+    variants: ProductVariant[],
+  ): Product => ({
+    id,
+    sku,
+    name,
+    status,
+    price,
+    cost_price: cost,
+    category: { id: category, name: "" },
+    variant_count: variants.length,
+    version: 1,
+    created_at: `2026-12-0${n}T08:00:00Z`,
+    updated_at: `2026-12-1${n}T07:05:00Z`,
+    variants,
+  });
+  return [
+    row(
+      1,
+      prod.tshirt,
+      "TSHIRT-BASIC",
+      "Basic T-Shirt",
+      cat.tshirts,
+      "active",
+      29000,
+      12000,
+      [
+        variant(1, "TSHIRT-BASIC-L", "Basic T-Shirt L"),
+        variant(2, "TSHIRT-BASIC-M", "Basic T-Shirt M"),
+        variant(3, "TSHIRT-BASIC-S", "Basic T-Shirt S"),
+      ],
+    ),
+    row(
+      2,
+      prod.oxford,
+      "SHIRT-OXFORD",
+      "Oxford Shirt",
+      cat.tops,
+      "active",
+      79000,
+      35000,
+      [
+        variant(4, "SHIRT-OXFORD-L", "Oxford Shirt L", 2000),
+        variant(5, "SHIRT-OXFORD-M", "Oxford Shirt M"),
+      ],
+    ),
+    row(
+      3,
+      prod.jeans,
+      "JEANS-SLIM",
+      "Slim Jeans",
+      cat.bottoms,
+      "active",
+      119000,
+      55000,
+      [
+        variant(6, "JEANS-SLIM-30", "Slim Jeans 30"),
+        variant(7, "JEANS-SLIM-32", "Slim Jeans 32"),
+      ],
+    ),
+    row(
+      4,
+      prod.tote,
+      "TOTE-CANVAS",
+      "Canvas Tote",
+      cat.bags,
+      "active",
+      45000,
+      18000,
+      [variant(8, "TOTE-CANVAS-NAT", "Canvas Tote Natural")],
+    ),
+    row(5, prod.cap, "CAP-DAD", "Dad Cap", cat.hats, "draft", 25000, 9000, [
+      variant(9, "CAP-DAD-BLK", "Dad Cap Black"),
+      variant(10, "CAP-DAD-NVY", "Dad Cap Navy"),
+    ]),
+    row(
+      6,
+      prod.belt,
+      "BELT-LEATHER",
+      "Leather Belt",
+      cat.accessories,
+      "archived",
+      59000,
+      25000,
+      [
+        variant(11, "BELT-LEATHER-BLK", "Leather Belt Black"),
+        variant(12, "BELT-LEATHER-BRN", "Leather Belt Brown"),
+      ],
+    ),
+  ];
+}
+
+// The variants stock or an order refers to.
+export function seedVariantsInUse(): Set<string> {
+  return new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => variantId(n)));
+}
+
 export function seedProductCounts(): Record<string, number> {
   return {
     [cat.tops]: 1,
@@ -198,6 +341,8 @@ export function installFakeApi({ signedIn = false } = {}) {
     suppliers: seedSuppliers(),
     categories: seedCategories(),
     productCounts: seedProductCounts(),
+    products: seedProducts(),
+    variantsInUse: seedVariantsInUse(),
   };
   const calls: Call[] = [];
   const overrides = new Map<string, Handler>();
@@ -622,6 +767,526 @@ export function installFakeApi({ signedIn = false } = {}) {
     return apiError(405, "method not allowed");
   };
 
+  // The products endpoints as the API serves them (apps/api/internal/products):
+  // list with the filters and sorts the screen uses, `ids`, a single product
+  // with its variants, create and a partial versioned update with the same
+  // validation and messages, variants as the complete new set, the in-use
+  // refusal for a variant with history, and a delete of drafts only.
+  const productsApi = (call: Call): Response | undefined => {
+    const url = new URL(call.path, "http://fake.test");
+    const match = /^\/api\/v1\/products(?:\/([^/]+))?$/.exec(url.pathname);
+    if (!match) {
+      return undefined;
+    }
+    if (!state.signedIn) {
+      return apiError(401, "authentication required");
+    }
+    if (call.method !== "GET" && !csrfOk(call)) {
+      return apiError(403, "invalid csrf token");
+    }
+    const id = match[1];
+    const rows = state.products;
+    const found = rows.find((row) => row.id === id);
+    const now = new Date().toISOString();
+    const categoryName = (categoryId: string) =>
+      state.categories.find((row) => row.id === categoryId)?.name ?? "";
+    // A product as the API writes it, with its category's name.
+    const present = (row: Product): Product => ({
+      ...row,
+      category: { id: row.category.id, name: categoryName(row.category.id) },
+      variant_count: row.variants.length,
+      variants: [...row.variants].sort((a, b) => a.sku.localeCompare(b.sku)),
+    });
+    const listItem = (row: Product): ProductListItem => {
+      const rest: Partial<Product> = present(row);
+      delete rest.variants;
+      return rest as ProductListItem;
+    };
+    const uuid =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    const maxMoney = 99_999_999_999;
+
+    type Condition = { field: string; operator: string; value: unknown };
+    type Group = { operator: string; value: (Condition | Group)[] };
+    const text = (row: ProductListItem, field: string): string | number => {
+      switch (field) {
+        case "category.id":
+          return row.category.id;
+        case "category.name":
+          return row.category.name;
+        default:
+          return (
+            (row as unknown as Record<string, string | number>)[field] ?? ""
+          );
+      }
+    };
+    const fields = [
+      "sku",
+      "name",
+      "status",
+      "price",
+      "cost_price",
+      "category.id",
+      "category.name",
+      "created_at",
+      "updated_at",
+    ];
+    const sortable = fields.filter((field) => field !== "category.id");
+    // False when the filter names something the API would refuse.
+    const matches = (
+      row: ProductListItem,
+      filter: Condition | Group,
+    ): boolean | undefined => {
+      if (filter.operator === "or" || filter.operator === "and") {
+        const parts = (filter as Group).value.map((part) => matches(row, part));
+        if (parts.includes(undefined)) {
+          return undefined;
+        }
+        return filter.operator === "or"
+          ? parts.some(Boolean)
+          : parts.every(Boolean);
+      }
+      const { field, operator, value } = filter as Condition;
+      if (!fields.includes(field)) {
+        return undefined;
+      }
+      const cell = text(row, field);
+      const list = Array.isArray(value) ? value : [value];
+      switch (operator) {
+        case "eq":
+          return String(cell) === String(value);
+        case "in":
+          return list.map(String).includes(String(cell));
+        case "contains":
+          return String(cell)
+            .toLowerCase()
+            .includes(String(value).toLowerCase());
+        case "gte":
+          return Number(cell) >= Number(value);
+        case "lte":
+          return Number(cell) <= Number(value);
+        case "between":
+          return (
+            Number(cell) >= Number(list[0]) && Number(cell) <= Number(list[1])
+          );
+        default:
+          return undefined;
+      }
+    };
+
+    // The API's checks of a SKU, a name and the amounts (messages included).
+    const skuOf = (
+      raw: unknown,
+      path: string,
+      errors: Record<string, string[]>,
+    ) => {
+      const sku = typeof raw === "string" ? raw.trim() : "";
+      const add = (message: string) =>
+        (errors[path] = [...(errors[path] ?? []), message]);
+      if (sku === "") {
+        add("is required");
+        return "";
+      }
+      if ([...sku].length > 64) {
+        add("must be at most 64 characters");
+      }
+      if (!/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(sku)) {
+        add("may contain only letters, digits and hyphens");
+      }
+      return sku.toUpperCase();
+    };
+    const nameOf = (
+      raw: unknown,
+      path: string,
+      errors: Record<string, string[]>,
+    ) => {
+      const name = typeof raw === "string" ? raw.trim() : "";
+      if (controlCharacter.test(name)) {
+        errors[path] = ["contains an invalid character"];
+      } else if (name === "") {
+        errors[path] = ["is required"];
+      } else if ([...name].length > 200) {
+        errors[path] = ["must be at most 200 characters"];
+      }
+      return name;
+    };
+    const moneyOf = (
+      raw: unknown,
+      path: string,
+      errors: Record<string, string[]>,
+    ) => {
+      const n = typeof raw === "number" ? raw : 0;
+      if (n < 0) {
+        errors[path] = ["must be 0 or more"];
+      } else if (n > maxMoney) {
+        errors[path] = ["is too large"];
+      }
+      return n;
+    };
+    type Item = { id?: string; sku: string; name: string; delta: number };
+    const itemsOf = (
+      raw: unknown,
+      errors: Record<string, string[]>,
+      allowId: boolean,
+    ): Item[] => {
+      const list = Array.isArray(raw) ? raw : [];
+      if (list.length < 1) {
+        errors["variants"] = ["must have at least one variant"];
+        return [];
+      }
+      if (list.length > 50) {
+        errors["variants"] = ["must have at most 50 variants"];
+        return [];
+      }
+      const seen = new Set<string>();
+      const ids = new Set<string>();
+      return list.map((entry, i) => {
+        const item = entry as Record<string, unknown>;
+        const out: Item = { sku: "", name: "", delta: 0 };
+        if (item["id"] !== undefined) {
+          const idText = String(item["id"]);
+          if (!allowId) {
+            errors[`variants.${i}.id`] = [
+              "cannot be set when creating a product",
+            ];
+          } else if (!uuid.test(idText)) {
+            errors[`variants.${i}.id`] = ["must be a valid id"];
+          } else if (ids.has(idText)) {
+            errors[`variants.${i}.id`] = ["is repeated"];
+          } else {
+            ids.add(idText);
+            out.id = idText;
+          }
+        }
+        out.sku = skuOf(item["sku"], `variants.${i}.sku`, errors);
+        if (out.sku !== "") {
+          if (seen.has(out.sku)) {
+            errors[`variants.${i}.sku`] = ["is repeated"];
+          }
+          seen.add(out.sku);
+        }
+        out.name = nameOf(item["name"], `variants.${i}.name`, errors);
+        const delta =
+          typeof item["price_delta"] === "number" ? item["price_delta"] : 0;
+        if (Math.abs(delta) > maxMoney) {
+          errors[`variants.${i}.price_delta`] = ["is too large"];
+        }
+        out.delta = delta;
+        return out;
+      });
+    };
+    const checkDeltas = (
+      price: number,
+      items: Item[],
+      errors: Record<string, string[]>,
+    ) =>
+      items.forEach((item, i) => {
+        if (Math.abs(item.delta) <= maxMoney && price + item.delta < 0) {
+          errors[`variants.${i}.price_delta`] = [
+            "would make the variant price negative",
+          ];
+        }
+      });
+    const takenSku = (sku: string, except: Product) =>
+      rows.some((row) => row !== except && row.sku === sku);
+    const takenVariantSku = (sku: string, own: Set<string>) =>
+      rows.some((row) =>
+        row.variants.some((v) => v.sku === sku && !own.has(v.id)),
+      );
+    let counter = state.products.length + 1;
+
+    if (id === undefined && call.method === "GET") {
+      const ids = url.searchParams.get("ids");
+      if (ids !== null) {
+        const wanted = ids.split(",");
+        return json(200, {
+          data: rows.filter((row) => wanted.includes(row.id)).map(listItem),
+        });
+      }
+      let list = rows.map(listItem);
+      let filters: (Condition | Group)[];
+      try {
+        filters = JSON.parse(url.searchParams.get("filters") ?? "[]");
+      } catch {
+        return apiError(422, "Validation failed", {
+          filters: ["is not valid JSON"],
+        });
+      }
+      for (const filter of filters) {
+        if (list.some((row) => matches(row, filter) === undefined)) {
+          return apiError(422, "Validation failed", {
+            filters: ["unknown field"],
+          });
+        }
+        list = list.filter((row) => matches(row, filter));
+      }
+      const sorts = (url.searchParams.get("sort") ?? "name").split(",");
+      if (sorts.some((sort) => !sortable.includes(sort.replace(/^-/, "")))) {
+        return apiError(422, "Validation failed", { sort: ["unknown field"] });
+      }
+      list.sort((a, b) => {
+        for (const sort of sorts) {
+          const desc = sort.startsWith("-");
+          const field = desc ? sort.slice(1) : sort;
+          const left = text(a, field);
+          const right = text(b, field);
+          const result =
+            typeof left === "number" && typeof right === "number"
+              ? left - right
+              : String(left).localeCompare(String(right));
+          if (result !== 0) {
+            return desc ? -result : result;
+          }
+        }
+        return a.id.localeCompare(b.id);
+      });
+      const perPage = Number(url.searchParams.get("per_page") ?? 20);
+      const page = Number(url.searchParams.get("page") ?? 1);
+      return json(200, {
+        data: list.slice((page - 1) * perPage, page * perPage),
+        total: list.length,
+      });
+    }
+
+    if (id === undefined && call.method === "POST") {
+      const body = (call.body ?? {}) as Record<string, unknown>;
+      const errors: Record<string, string[]> = {};
+      const sku = skuOf(body["sku"], "sku", errors);
+      const name = nameOf(body["name"], "name", errors);
+      const categoryId =
+        typeof body["category_id"] === "string"
+          ? body["category_id"].trim()
+          : "";
+      if (categoryId === "") {
+        errors["category_id"] = ["is required"];
+      } else if (!uuid.test(categoryId)) {
+        errors["category_id"] = ["must be a valid id"];
+      } else if (!state.categories.some((row) => row.id === categoryId)) {
+        errors["category_id"] = ["does not exist"];
+      }
+      const status = (body["status"] ?? "draft") as string;
+      if (!["draft", "active", "archived"].includes(status)) {
+        errors["status"] = ["must be draft, active or archived"];
+      }
+      if (typeof body["price"] !== "number") {
+        errors["price"] = ["is required"];
+      }
+      const price = moneyOf(body["price"], "price", errors);
+      const cost = moneyOf(body["cost_price"] ?? 0, "cost_price", errors);
+      const items = itemsOf(body["variants"], errors, false);
+      if (
+        typeof body["price"] === "number" &&
+        price <= maxMoney &&
+        price >= 0
+      ) {
+        checkDeltas(price, items, errors);
+      }
+      if (sku !== "" && takenSku(sku, undefined as never)) {
+        errors["sku"] = ["already exists"];
+      }
+      items.forEach((item, i) => {
+        if (
+          item.sku !== "" &&
+          takenVariantSku(item.sku, new Set()) &&
+          !errors[`variants.${i}.sku`]
+        ) {
+          errors[`variants.${i}.sku`] = ["already exists"];
+        }
+      });
+      if (Object.keys(errors).length > 0) {
+        return apiError(422, "Validation failed", errors);
+      }
+      const row: Product = {
+        id: `0194a8f0-0000-7000-8000-0000000001${(counter++).toString(16).padStart(2, "0")}`,
+        sku,
+        name,
+        status: status as Product["status"],
+        price,
+        cost_price: cost,
+        category: { id: categoryId, name: "" },
+        variant_count: items.length,
+        version: 1,
+        created_at: now,
+        updated_at: now,
+        variants: items.map((item, i) => ({
+          id: `0194a8f0-0000-7000-8000-0000000002${(counter * 10 + i).toString(16).padStart(2, "0")}`,
+          sku: item.sku,
+          name: item.name,
+          price_delta: item.delta,
+          version: 1,
+        })),
+      };
+      rows.push(row);
+      return json(201, { data: present(row) });
+    }
+
+    if (id !== undefined && call.method === "GET") {
+      return found
+        ? json(200, { data: present(found) })
+        : apiError(404, "not found");
+    }
+
+    if (id !== undefined && call.method === "PATCH") {
+      const body = (call.body ?? {}) as Record<string, unknown>;
+      const errors: Record<string, string[]> = {};
+      if (body["version"] === undefined || body["version"] === null) {
+        errors["version"] = ["is required"];
+      }
+      const changes: Partial<Product> = {};
+      if ("sku" in body) {
+        const sku = skuOf(body["sku"], "sku", errors);
+        if (sku !== "") {
+          changes.sku = sku;
+        }
+      }
+      if ("name" in body) {
+        const name = nameOf(body["name"], "name", errors);
+        if (name !== "") {
+          changes.name = name;
+        }
+      }
+      if ("category_id" in body) {
+        const raw =
+          typeof body["category_id"] === "string" ? body["category_id"] : "";
+        if (raw === "") {
+          errors["category_id"] = ["is required"];
+        } else if (!uuid.test(raw)) {
+          errors["category_id"] = ["must be a valid id"];
+        } else if (!state.categories.some((row) => row.id === raw)) {
+          errors["category_id"] = ["does not exist"];
+        } else {
+          changes.category = { id: raw, name: "" };
+        }
+      }
+      if ("status" in body) {
+        if (!["draft", "active", "archived"].includes(String(body["status"]))) {
+          errors["status"] = ["must be draft, active or archived"];
+        } else {
+          changes.status = body["status"] as Product["status"];
+        }
+      }
+      for (const field of ["price", "cost_price"] as const) {
+        if (field in body) {
+          if (typeof body[field] !== "number") {
+            errors[field] = ["is required"];
+          } else {
+            changes[field] = moneyOf(body[field], field, errors);
+          }
+        }
+      }
+      const items =
+        "variants" in body
+          ? itemsOf(body["variants"], errors, true)
+          : undefined;
+      if (Object.keys(errors).length > 0) {
+        return apiError(422, "Validation failed", errors);
+      }
+      // The versioned update decides first.
+      if (!found) {
+        return apiError(404, "not found");
+      }
+      if (found.version !== body["version"]) {
+        return apiError(409, "record was changed by someone else");
+      }
+      const price = changes.price ?? found.price;
+      const checks: Record<string, string[]> = {};
+      if (items) {
+        const own = new Set(found.variants.map((v) => v.id));
+        items.forEach((item, i) => {
+          if (item.id !== undefined && !own.has(item.id)) {
+            checks[`variants.${i}.id`] = ["does not belong to this product"];
+          }
+        });
+        checkDeltas(price, items, checks);
+      } else if (
+        changes.price !== undefined &&
+        found.variants.some((v) => changes.price! + v.price_delta < 0)
+      ) {
+        checks["price"] = ["would make a variant price negative"];
+      }
+      if (Object.keys(checks).length > 0) {
+        return apiError(422, "Validation failed", checks);
+      }
+      let variants = found.variants;
+      if (items) {
+        const kept = new Set(
+          items.flatMap((item) => (item.id ? [item.id] : [])),
+        );
+        if (
+          found.variants.some(
+            (v) => !kept.has(v.id) && state.variantsInUse.has(v.id),
+          )
+        ) {
+          return apiError(409, "record is in use");
+        }
+        const next: ProductVariant[] = [];
+        items.forEach((item) => {
+          const was = found.variants.find((v) => v.id === item.id);
+          if (was) {
+            const same =
+              was.sku === item.sku &&
+              was.name === item.name &&
+              was.price_delta === item.delta;
+            next.push(
+              same
+                ? was
+                : {
+                    ...was,
+                    sku: item.sku,
+                    name: item.name,
+                    price_delta: item.delta,
+                    version: was.version + 1,
+                  },
+            );
+          } else {
+            next.push({
+              id: `0194a8f0-0000-7000-8000-0000000003${(counter++).toString(16).padStart(2, "0")}`,
+              sku: item.sku,
+              name: item.name,
+              price_delta: item.delta,
+              version: 1,
+            });
+          }
+        });
+        const own = new Set(found.variants.map((v) => v.id));
+        const collides = next.findIndex(
+          (v, i) =>
+            takenVariantSku(v.sku, own) ||
+            next.some((other, j) => j !== i && other.sku === v.sku),
+        );
+        if (collides >= 0) {
+          return apiError(422, "Validation failed", {
+            [`variants.${collides}.sku`]: ["already exists"],
+          });
+        }
+        variants = next;
+      }
+      if (changes.sku !== undefined && takenSku(changes.sku, found)) {
+        return apiError(422, "Validation failed", { sku: ["already exists"] });
+      }
+      Object.assign(found, changes);
+      found.variants = variants;
+      found.version += 1;
+      found.updated_at = now;
+      return json(200, { data: present(found) });
+    }
+
+    if (id !== undefined && call.method === "DELETE") {
+      if (!found) {
+        return apiError(404, "not found");
+      }
+      if (found.status !== "draft") {
+        return apiError(409, "only draft products can be deleted");
+      }
+      if (found.variants.some((v) => state.variantsInUse.has(v.id))) {
+        return apiError(409, "record is in use");
+      }
+      state.products = rows.filter((row) => row !== found);
+      return json(200, { data: present(found) });
+    }
+    return apiError(405, "method not allowed");
+  };
+
   const fetchMock = vi.fn(async (input: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
     const call: Call = {
@@ -644,7 +1309,10 @@ export function installFakeApi({ signedIn = false } = {}) {
       return handler(call);
     }
     return (
-      suppliersApi(call) ?? categoriesApi(call) ?? apiError(404, "not found")
+      suppliersApi(call) ??
+      categoriesApi(call) ??
+      productsApi(call) ??
+      apiError(404, "not found")
     );
   });
   vi.stubGlobal("fetch", fetchMock);
