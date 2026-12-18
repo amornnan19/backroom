@@ -30,6 +30,7 @@ import (
 	"github.com/amornnan19/backroom/apps/api/internal/dbgen"
 	"github.com/amornnan19/backroom/apps/api/internal/httpx"
 	"github.com/amornnan19/backroom/apps/api/internal/listquery"
+	"github.com/amornnan19/backroom/apps/api/internal/uploads"
 )
 
 const basePath = "/api/v1/products"
@@ -79,7 +80,7 @@ const listFrom = "products p join categories c on c.id = p.category_id"
 // rows it holds.
 const listColumns = "p.id, p.sku, p.name, p.status, p.price, p.cost_price, p.category_id, c.name, " +
 	"(select count(*) from product_variants v where v.product_id = p.id)::integer, " +
-	"p.version, p.created_at, p.updated_at"
+	"p.version, p.created_at, p.updated_at, p.image_upload_id"
 
 type listRow struct {
 	ID           uuid.UUID
@@ -94,6 +95,7 @@ type listRow struct {
 	Version      int32
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+	ImageID      uuid.NullUUID
 }
 
 // constraints maps the database constraints a request can break to a field.
@@ -103,6 +105,8 @@ var constraints = httpx.ConstraintFields{
 	"products_sku_key":          {Field: "sku", Message: "already exists"},
 	"products_category_id_fkey": {Field: "category_id", Message: "does not exist"},
 	"product_variants_sku_key":  {Field: "variants", Message: "already exists"},
+	// The upload is checked by the foreign key alone, never by a lookup first.
+	"products_image_upload_id_fkey": {Field: "image_upload_id", Message: "does not exist"},
 }
 
 const variantSKUKey = "product_variants_sku_key"
@@ -139,6 +143,12 @@ type categoryRef struct {
 	Name string    `json:"name"`
 }
 
+// imageRef is the image of a product: the upload's id and where to read it.
+type imageRef struct {
+	ID  uuid.UUID `json:"id"`
+	URL string    `json:"url"`
+}
+
 // product is the representation of a list row; detail adds the variants.
 type product struct {
 	ID           uuid.UUID   `json:"id"`
@@ -148,6 +158,7 @@ type product struct {
 	Price        int64       `json:"price"`
 	CostPrice    int64       `json:"cost_price"`
 	Category     categoryRef `json:"category"`
+	Image        *imageRef   `json:"image"`
 	VariantCount int32       `json:"variant_count"`
 	Version      int32       `json:"version"`
 	CreatedAt    time.Time   `json:"created_at"`
@@ -168,8 +179,13 @@ type detail struct {
 }
 
 func representRow(r listRow) product {
+	var image *imageRef
+	if r.ImageID.Valid {
+		image = &imageRef{ID: r.ImageID.UUID, URL: uploads.ContentURL(r.ImageID.UUID)}
+	}
 	return product{
-		ID: r.ID, SKU: r.SKU, Name: r.Name, Status: r.Status, Price: r.Price, CostPrice: r.CostPrice,
+		Image: image,
+		ID:    r.ID, SKU: r.SKU, Name: r.Name, Status: r.Status, Price: r.Price, CostPrice: r.CostPrice,
 		Category:     categoryRef{ID: r.CategoryID, Name: r.CategoryName},
 		VariantCount: r.VariantCount, Version: r.Version,
 		CreatedAt: r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
@@ -195,7 +211,7 @@ func readDetail(ctx context.Context, q *dbgen.Queries, id uuid.UUID) (detail, er
 		product: representRow(listRow{
 			ID: row.ID, SKU: row.Sku, Name: row.Name, Status: row.Status, Price: row.Price, CostPrice: row.CostPrice,
 			CategoryID: row.CategoryID, CategoryName: row.CategoryName, VariantCount: int32(len(variants)),
-			Version: row.Version, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
+			Version: row.Version, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, ImageID: row.ImageUploadID,
 		}),
 		Variants: variants,
 	}, nil
@@ -278,13 +294,15 @@ type cleanVariant struct {
 }
 
 type createBody struct {
-	SKU        string         `json:"sku"`
-	Name       string         `json:"name"`
-	CategoryID string         `json:"category_id"`
-	Status     *string        `json:"status"`
-	Price      *int64         `json:"price"`
-	CostPrice  *int64         `json:"cost_price"`
-	Variants   []variantInput `json:"variants"`
+	SKU        string  `json:"sku"`
+	Name       string  `json:"name"`
+	CategoryID string  `json:"category_id"`
+	Status     *string `json:"status"`
+	Price      *int64  `json:"price"`
+	CostPrice  *int64  `json:"cost_price"`
+	// ImageUploadID is optional; null and absent both mean no image.
+	ImageUploadID *string        `json:"image_upload_id"`
+	Variants      []variantInput `json:"variants"`
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
@@ -309,6 +327,10 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	if body.CostPrice != nil {
 		cost = checkMoney(v, "cost_price", *body.CostPrice)
 	}
+	var image uuid.NullUUID
+	if body.ImageUploadID != nil {
+		image = checkImage(v, *body.ImageUploadID)
+	}
 	variants := checkVariants(v, body.Variants, false)
 	if body.Price != nil && !outOfRange(price) {
 		checkDeltas(v, price, variants)
@@ -325,7 +347,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
 		if _, err := q.InsertProduct(ctx, dbgen.InsertProductParams{
-			ID: id, Sku: sku, Name: name, CategoryID: categoryID, Status: status, Price: price, CostPrice: cost,
+			ID: id, Sku: sku, Name: name, CategoryID: categoryID, Status: status, Price: price, CostPrice: cost, ImageUploadID: image,
 		}); err != nil {
 			return err
 		}
@@ -376,14 +398,16 @@ func (o *optional[T]) UnmarshalJSON(b []byte) error {
 }
 
 type updateBody struct {
-	Version    *int32                   `json:"version"`
-	SKU        optional[string]         `json:"sku"`
-	Name       optional[string]         `json:"name"`
-	CategoryID optional[string]         `json:"category_id"`
-	Status     optional[string]         `json:"status"`
-	Price      optional[int64]          `json:"price"`
-	CostPrice  optional[int64]          `json:"cost_price"`
-	Variants   optional[[]variantInput] `json:"variants"`
+	Version    *int32           `json:"version"`
+	SKU        optional[string] `json:"sku"`
+	Name       optional[string] `json:"name"`
+	CategoryID optional[string] `json:"category_id"`
+	Status     optional[string] `json:"status"`
+	Price      optional[int64]  `json:"price"`
+	CostPrice  optional[int64]  `json:"cost_price"`
+	// ImageUploadID is the one field that may be null: it removes the image.
+	ImageUploadID optional[string]         `json:"image_upload_id"`
+	Variants      optional[[]variantInput] `json:"variants"`
 }
 
 // update is a partial update with optimistic locking: an absent field is left
@@ -448,6 +472,12 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 			v.Add("cost_price", "is required")
 		} else {
 			params.CostPrice = pgtype.Int8{Int64: checkMoney(v, "cost_price", body.CostPrice.value), Valid: true}
+		}
+	}
+	if body.ImageUploadID.set {
+		params.SetImageUploadID = true
+		if !body.ImageUploadID.null {
+			params.ImageUploadID = checkImage(v, body.ImageUploadID.value)
 		}
 	}
 	var variants []cleanVariant
@@ -744,6 +774,18 @@ func checkStatus(v *httpx.Validator, raw string) string {
 		return ""
 	}
 	return raw
+}
+
+// checkImage returns the upload id of an image; it is not valid when the
+// result is not Valid. That the upload exists is the foreign key's to say.
+func checkImage(v *httpx.Validator, raw string) uuid.NullUUID {
+	raw = strings.TrimSpace(raw)
+	id, err := uuid.Parse(raw)
+	if err != nil || len(raw) != 36 {
+		v.Add("image_upload_id", "is not valid")
+		return uuid.NullUUID{}
+	}
+	return uuid.NullUUID{UUID: id, Valid: true}
 }
 
 func outOfRange(n int64) bool { return n < 0 || n > maxMoney }

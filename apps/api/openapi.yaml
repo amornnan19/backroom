@@ -4,12 +4,14 @@ info:
   version: 0.1.0
   description: |
     The back office API. This document describes what the server serves today:
-    the health endpoints, `/api/v1/auth`, `/api/v1/suppliers`, `/api/v1/categories` and
-    `/api/v1/products`. It is checked against the code by
+    the health endpoints, `/api/v1/auth`, `/api/v1/suppliers`, `/api/v1/categories`,
+    `/api/v1/products` and `/api/v1/uploads`. It is checked against the code by
     the tests in `internal/contract`; a route and its documentation land in the
     same change.
 
-    JSON only. Every response carries `X-Request-Id`. Responses of the
+    JSON only, except `POST /api/v1/uploads` (a multipart request) and
+    `GET /api/v1/uploads/{id}/content` (an image). Every response carries
+    `X-Request-Id`. Responses of the
     `/api/v1/auth` routes also carry `Cache-Control: no-store`, except the 403
     for a cross-origin request (answered before routing) and the 404 for an
     unknown path.
@@ -76,6 +78,8 @@ tags:
     description: The product category tree, up to 4 levels deep. Not tied to a branch.
   - name: Products
     description: What the shop sells, with its variants. Not tied to a branch.
+  - name: Uploads
+    description: Product images. Not tied to a branch.
 paths:
   /healthz:
     get:
@@ -1160,6 +1164,130 @@ paths:
           $ref: '#/components/responses/Conflict'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/uploads:
+    post:
+      operationId: createUpload
+      summary: Upload an image
+      description: |
+        A `multipart/form-data` request whose first part named `file` is the
+        image. The type is decided from the first bytes of the content, never
+        from the part's `Content-Type` or file name: `image/jpeg`, `image/png`
+        and `image/webp` are accepted, anything else (SVG and GIF included) is
+        422. The file name the client sent is never stored, logged or
+        returned; the server stores the file under `<id>.<jpg|png|webp>`. At
+        most 5 MiB (5 * 1024 * 1024 bytes) of content; the whole request is
+        capped a little above that and a larger one is refused without being
+        read to the end. Every refusal is a 422 on `file`: `is required` (no
+        `file` part, an empty file, or a body that is not a multipart message),
+        `is too large`, or `must be a JPEG, PNG or WebP image`. Further `file`
+        parts are ignored. Any signed-in staff member may upload for now;
+        roles come later. Nothing deletes an upload, and one that no product
+        refers to stays. The whole request has 2 minutes to arrive, longer than
+        the server's usual limit; a body still unfinished then is a 408
+        `request timeout`.
+      tags: [Uploads]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UploadCreate'
+      responses:
+        '201':
+          description: The upload as stored.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/uploads/{id}/content:
+    parameters:
+      - $ref: '#/components/parameters/UploadId'
+    get:
+      operationId: getUploadContent
+      summary: Read an uploaded image
+      description: |
+        The bytes of the image, found by the upload's id alone: no route takes
+        a path or a file name. A malformed id is a 404 too, and so is a row
+        whose file is gone. Range and conditional requests are answered as
+        usual for a file (206, 304, 416). Any signed-in staff member may read
+        any upload for now.
+      tags: [Uploads]
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The image, with the type it was stored as.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            X-Content-Type-Options:
+              required: true
+              description: Always `nosniff`.
+              schema:
+                type: string
+                enum: [nosniff]
+            Content-Security-Policy:
+              required: true
+              description: Always `default-src 'none'; sandbox`.
+              schema:
+                type: string
+            Content-Disposition:
+              required: true
+              description: Always `inline`.
+              schema:
+                type: string
+                enum: [inline]
+            Cross-Origin-Resource-Policy:
+              required: true
+              description: Always `same-origin`.
+              schema:
+                type: string
+                enum: [same-origin]
+            Cache-Control:
+              required: true
+              description: Always `private, max-age=31536000, immutable`, because an upload never changes.
+              schema:
+                type: string
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 components:
   securitySchemes:
     sessionCookie:
@@ -1305,6 +1433,14 @@ components:
       schema:
         type: string
         format: uuid
+    UploadId:
+      name: id
+      in: path
+      required: true
+      description: The upload's id (uuid, the 36-character form).
+      schema:
+        type: string
+        format: uuid
     BranchId:
       name: X-Branch-Id
       in: header
@@ -1389,6 +1525,15 @@ components:
             $ref: '#/components/schemas/Error'
     PayloadTooLarge:
       description: The body is larger than 1 MiB.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    RequestTimeout:
+      description: The request body did not arrive in time (`request timeout`).
       headers:
         X-Request-Id:
           $ref: '#/components/headers/RequestId'
@@ -1959,10 +2104,22 @@ components:
           format: uuid
         name:
           type: string
+    ProductImage:
+      type: object
+      additionalProperties: false
+      required: [id, url]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The upload's id.
+        url:
+          type: string
+          description: Where the image is read from (`getUploadContent`), `/api/v1/uploads/<id>/content`.
     ProductListItem:
       type: object
       additionalProperties: false
-      required: [id, sku, name, status, price, cost_price, category, variant_count, version, created_at, updated_at]
+      required: [id, sku, name, status, price, cost_price, category, image, variant_count, version, created_at, updated_at]
       properties:
         id:
           type: string
@@ -1986,6 +2143,11 @@ components:
           description: Satang. Returned to every signed-in staff member until field-level permissions arrive.
         category:
           $ref: '#/components/schemas/ProductCategory'
+        image:
+          allOf:
+            - $ref: '#/components/schemas/ProductImage'
+          nullable: true
+          description: The product's image, or `null`.
         variant_count:
           type: integer
           format: int32
@@ -2024,7 +2186,7 @@ components:
     Product:
       type: object
       additionalProperties: false
-      required: [id, sku, name, status, price, cost_price, category, variant_count, version, created_at, updated_at, variants]
+      required: [id, sku, name, status, price, cost_price, category, image, variant_count, version, created_at, updated_at, variants]
       properties:
         id:
           type: string
@@ -2048,6 +2210,11 @@ components:
           description: Satang. Returned to every signed-in staff member until field-level permissions arrive.
         category:
           $ref: '#/components/schemas/ProductCategory'
+        image:
+          allOf:
+            - $ref: '#/components/schemas/ProductImage'
+          nullable: true
+          description: The product's image, or `null`.
         variant_count:
           type: integer
           format: int32
@@ -2144,6 +2311,14 @@ components:
           type: integer
           format: int64
           description: Satang, 0 to 99,999,999,999; defaults to 0.
+        image_upload_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            An upload made with `createUpload`; absent or `null` means no
+            image. 422 `does not exist` when no such upload exists, and `is
+            not valid` when it is not a uuid.
         variants:
           type: array
           minItems: 1
@@ -2181,6 +2356,14 @@ components:
           type: integer
           format: int64
           description: Satang, 0 to 99,999,999,999; never `null`.
+        image_upload_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            Absent leaves the image alone, an upload's id sets it, and `null`
+            removes it (the upload itself stays). 422 `does not exist` or `is
+            not valid` as in `createProduct`.
         variants:
           type: array
           minItems: 1
@@ -2188,3 +2371,42 @@ components:
           description: The complete new set of variants; see the operation.
           items:
             $ref: '#/components/schemas/ProductVariantInput'
+    UploadCreate:
+      type: object
+      additionalProperties: false
+      required: [file]
+      properties:
+        file:
+          type: string
+          format: binary
+          description: The image, JPEG, PNG or WebP, at most 5 MiB.
+    Upload:
+      type: object
+      additionalProperties: false
+      required: [id, mime, size, url, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        mime:
+          type: string
+          enum: [image/jpeg, image/png, image/webp]
+          description: The type found from the content.
+        size:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Bytes.
+        url:
+          type: string
+          description: Where the image is read from (`getUploadContent`), `/api/v1/uploads/<id>/content`.
+        created_at:
+          type: string
+          format: date-time
+    UploadResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Upload'

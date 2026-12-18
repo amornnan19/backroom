@@ -5,11 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -28,6 +31,7 @@ import (
 	"github.com/amornnan19/backroom/apps/api/internal/products"
 	"github.com/amornnan19/backroom/apps/api/internal/seed"
 	"github.com/amornnan19/backroom/apps/api/internal/testdb"
+	"github.com/amornnan19/backroom/apps/api/internal/uploads"
 )
 
 // The seeded products. Basic T-Shirt, Oxford Shirt, Slim Jeans and Canvas Tote
@@ -104,9 +108,14 @@ func (e *env) serve(pool *pgxpool.Pool) *httptest.Server {
 	authn := auth.New(pool, log, mailer.None{Logger: log}, auth.Options{PublicURL: "http://localhost:5173"})
 	e.t.Cleanup(func() { _ = authn.Close(context.Background()) })
 	prod := products.New(pool, log)
+	up, err := uploads.New(pool, log, filepath.Join(e.t.TempDir(), "uploads"))
+	if err != nil {
+		e.t.Fatal(err)
+	}
 	srv, _ := httpserver.Build(config.Config{}, log, pool, func(r *httpx.Router) {
 		authn.Register(r)
 		prod.Register(r, authn.Authenticated)
+		up.Register(r, authn.Authenticated)
 	})
 	ts := httptest.NewServer(srv.Handler)
 	e.t.Cleanup(ts.Close)
@@ -286,7 +295,7 @@ func (e *env) snapshot(id string) string {
 	e.t.Helper()
 	ctx := context.Background()
 	var product string
-	err := e.pool.QueryRow(ctx, `select concat_ws('|', sku, name, category_id, status, price, cost_price, version, updated_at) from products where id = $1`, id).Scan(&product)
+	err := e.pool.QueryRow(ctx, `select concat_ws('|', sku, name, category_id, status, price, cost_price, image_upload_id, version, updated_at) from products where id = $1`, id).Scan(&product)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return "none"
@@ -365,6 +374,37 @@ func (e *env) createProduct(override map[string]any) map[string]any {
 	return res.data()
 }
 
+func pngEncode(w io.Writer) error { return png.Encode(w, image.NewRGBA(image.Rect(0, 0, 2, 2))) }
+
+// uploadImage uploads a small PNG and returns the upload's id.
+func (e *env) uploadImage() string {
+	e.t.Helper()
+	var png bytes.Buffer
+	if err := pngEncode(&png); err != nil {
+		e.t.Fatal(err)
+	}
+	var body bytes.Buffer
+	body.WriteString("--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.png\"\r\n\r\n")
+	body.Write(png.Bytes())
+	body.WriteString("\r\n--b--\r\n")
+	res := e.send(e.srv, http.MethodPost, "/api/v1/uploads", body.Bytes(), map[string]string{
+		"Cookie": auth.CookieName + "=" + e.cookie, "X-CSRF-Token": e.csrf, "Content-Type": "multipart/form-data; boundary=b",
+	})
+	if res.status != 201 {
+		e.t.Fatalf("upload: %d %s", res.status, res.body)
+	}
+	return res.data()["id"].(string)
+}
+
+func (e *env) imageUploadID(productID string) *string {
+	e.t.Helper()
+	var id *string
+	if err := e.pool.QueryRow(context.Background(), `select image_upload_id::text from products where id = $1`, productID).Scan(&id); err != nil {
+		e.t.Fatal(err)
+	}
+	return id
+}
+
 func TestEveryRouteNeedsASessionAndUnsafeOnesTheCSRFToken(t *testing.T) {
 	e := newEnv(t)
 	routes := []struct {
@@ -421,8 +461,8 @@ func TestListDefaultOrderIsByName(t *testing.T) {
 		t.Errorf("total = %v, want 6", total)
 	}
 	first := res.rows()[0].(map[string]any)
-	if len(first) != 11 {
-		t.Errorf("a row has %d keys, want exactly 11: %v", len(first), first)
+	if len(first) != 12 {
+		t.Errorf("a row has %d keys, want exactly 12: %v", len(first), first)
 	}
 	if _, has := first["variants"]; has {
 		t.Error("a list row carries variants")
@@ -673,8 +713,8 @@ func TestGet(t *testing.T) {
 		d["price"] != float64(29000) || d["cost_price"] != float64(12000) || d["variant_count"] != float64(3) || d["version"] != float64(1) {
 		t.Errorf("data = %v", d)
 	}
-	if len(d) != 12 {
-		t.Errorf("data has %d keys, want 12: %v", len(d), d)
+	if len(d) != 13 {
+		t.Errorf("data has %d keys, want 13: %v", len(d), d)
 	}
 	cat, _ := d["category"].(map[string]any)
 	if cat["id"] != catTshirts || cat["name"] != "T-Shirts" {
@@ -924,7 +964,7 @@ func TestCreateRefusesMalformedBodies(t *testing.T) {
 		"unknown field":            newBody(map[string]any{"colour": "red"}),
 		"id from the client":       newBody(map[string]any{"id": missingID}),
 		"version":                  newBody(map[string]any{"version": 1}),
-		"image":                    newBody(map[string]any{"image_upload_id": missingID}),
+		"image":                    newBody(map[string]any{"image": missingID}),
 		"unknown field in variant": newBody(map[string]any{"variants": []map[string]any{{"sku": "A", "name": "a", "colour": "red"}}}),
 		"price a string":           newBody(map[string]any{"price": "100"}),
 		"price a fraction":         newBody(map[string]any{"price": 10.5}),
@@ -1390,7 +1430,7 @@ func TestUpdateValidation(t *testing.T) {
 		{"variant delta too large", map[string]any{"version": 1, "variants": []map[string]any{{"sku": "A", "name": "a", "price_delta": 100_000_000_000}}}, 422, "variants.0.price_delta", "is too large"},
 		{"unknown field", map[string]any{"version": 1, "colour": "red"}, 400, "", ""},
 		{"unknown field in a variant", map[string]any{"version": 1, "variants": []map[string]any{{"sku": "A", "name": "a", "colour": "red"}}}, 400, "", ""},
-		{"image", map[string]any{"version": 1, "image_upload_id": missingID}, 400, "", ""},
+		{"image", map[string]any{"version": 1, "image": missingID}, 400, "", ""},
 		{"id in the body", map[string]any{"version": 1, "id": missingID}, 400, "", ""},
 		{"name of wrong type", map[string]any{"version": 1, "name": 5}, 400, "", ""},
 		{"price a string", map[string]any{"version": 1, "price": "5"}, 400, "", ""},
@@ -1562,5 +1602,173 @@ func TestNoRouteEchoesADatabaseError(t *testing.T) {
 func TestResourceDefinitionIsValid(t *testing.T) {
 	if err := products.Resource().Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// image is the `image` of a product's data: nil for null, else {id, url}.
+func imageOf(t *testing.T, data map[string]any) map[string]any {
+	t.Helper()
+	v, present := data["image"]
+	if !present {
+		t.Fatalf("no image key in %v", data)
+	}
+	m, _ := v.(map[string]any)
+	return m
+}
+
+func TestAProductWithoutAnImageHasANullImage(t *testing.T) {
+	e := newEnv(t)
+	d := e.createProduct(nil)
+	if imageOf(t, d) != nil || e.imageUploadID(d["id"].(string)) != nil {
+		t.Errorf("created without an image: %v", d["image"])
+	}
+	// Every read has the key, null here.
+	if imageOf(t, e.get(base+"/"+pCap).data()) != nil {
+		t.Error("show: the image is not null")
+	}
+	for _, row := range e.get(base).rows() {
+		if m := row.(map[string]any); m["image"] != nil {
+			t.Errorf("list: %v has an image", m["sku"])
+		}
+	}
+	// And `null` on create is the same as absent.
+	res := e.send(e.srv, http.MethodPost, base, `{"sku":"NULL-IMG-2","name":"n","category_id":"`+catBags+`","price":1,"image_upload_id":null,"variants":[{"sku":"NULL-IMG-2-A","name":"a"}]}`,
+		map[string]string{"Cookie": auth.CookieName + "=" + e.cookie, "X-CSRF-Token": e.csrf})
+	if res.status != 201 || imageOf(t, res.data()) != nil {
+		t.Errorf("create with a null image: %d %s", res.status, res.body)
+	}
+}
+
+func TestCreateWithAnImage(t *testing.T) {
+	e := newEnv(t)
+	up := e.uploadImage()
+	d := e.createProduct(map[string]any{"image_upload_id": up})
+	id := d["id"].(string)
+	want := map[string]any{"id": up, "url": "/api/v1/uploads/" + up + "/content"}
+	if got := imageOf(t, d); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("created image = %v, want %v", got, want)
+	}
+	if got := e.imageUploadID(id); got == nil || *got != up {
+		t.Errorf("stored image = %v", got)
+	}
+	if got := imageOf(t, e.get(base+"/"+id).data()); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("show image = %v", got)
+	}
+	var listed map[string]any
+	for _, row := range e.get(query(map[string]string{"filters": `[{"field":"sku","operator":"eq","value":"NEW-1"}]`})).rows() {
+		listed = row.(map[string]any)
+	}
+	if listed == nil || fmt.Sprint(listed["image"]) != fmt.Sprint(want) {
+		t.Errorf("list image = %v", listed)
+	}
+	if many := e.get(base + "?ids=" + id).rows(); len(many) != 1 || fmt.Sprint(many[0].(map[string]any)["image"]) != fmt.Sprint(want) {
+		t.Errorf("many image = %v", many)
+	}
+	// The url serves the image.
+	if res := e.get(want["url"].(string)); res.status != 200 || res.header.Get("Content-Type") != "image/png" {
+		t.Errorf("the url: %d %s", res.status, res.header.Get("Content-Type"))
+	}
+}
+
+func TestUpdateSetsChangesAndRemovesTheImage(t *testing.T) {
+	e := newEnv(t)
+	first, second := e.uploadImage(), e.uploadImage()
+	id := e.createProduct(nil)["id"].(string)
+	version := 1
+	patch := func(body map[string]any) resp {
+		e.t.Helper()
+		body["version"] = version
+		res := e.do(http.MethodPatch, base+"/"+id, body)
+		if res.status == 200 {
+			version++
+		}
+		return res
+	}
+	stored := func() string {
+		if got := e.imageUploadID(id); got != nil {
+			return *got
+		}
+		return "none"
+	}
+
+	if res := patch(map[string]any{"image_upload_id": first}); res.status != 200 || imageOf(t, res.data())["id"] != first || stored() != first {
+		t.Fatalf("set: %d %s (stored %s)", res.status, res.body, stored())
+	}
+	// Absent leaves it alone.
+	if res := patch(map[string]any{"name": "Renamed"}); res.status != 200 || imageOf(t, res.data())["id"] != first || stored() != first {
+		t.Errorf("absent: %d %s (stored %s)", res.status, res.body, stored())
+	}
+	if res := patch(map[string]any{"image_upload_id": second}); res.status != 200 || imageOf(t, res.data())["id"] != second || stored() != second {
+		t.Errorf("change: %d %s (stored %s)", res.status, res.body, stored())
+	}
+	// null removes it, and leaves the row of the upload alone.
+	res := patch(map[string]any{"image_upload_id": nil})
+	if res.status != 200 || res.data()["image"] != nil || stored() != "none" {
+		t.Errorf("null: %d %s (stored %s)", res.status, res.body, stored())
+	}
+	if n := e.count(`select count(*) from uploads`); n != 2 {
+		t.Errorf("uploads = %d, want 2: removing an image deletes no upload", n)
+	}
+	if res := patch(map[string]any{"image_upload_id": first, "name": "Again"}); res.status != 200 || stored() != first {
+		t.Errorf("set again: %d %s", res.status, res.body)
+	}
+}
+
+func TestAnImageThatIsNotValidIs422AndChangesNothing(t *testing.T) {
+	e := newEnv(t)
+	up := e.uploadImage()
+	id := e.createProduct(map[string]any{"image_upload_id": up})["id"].(string)
+	before := e.snapshot(id)
+	unknown := "01940900-0000-7000-8000-0000000000ff"
+	for name, tc := range map[string]struct {
+		value any
+		want  string
+	}{
+		"unknown":       {unknown, "does not exist"},
+		"not a uuid":    {"not-a-uuid", "is not valid"},
+		"empty":         {"", "is not valid"},
+		"a number":      {12, ""},
+		"not canonical": {strings.ReplaceAll(up, "-", ""), "is not valid"},
+	} {
+		res := e.do(http.MethodPatch, base+"/"+id, map[string]any{"version": 1, "name": "Changed", "image_upload_id": tc.value})
+		if tc.want == "" {
+			if res.status != 400 {
+				t.Errorf("%s: update %d %s, want 400", name, res.status, res.body)
+			}
+			continue
+		}
+		if f := res.fieldErrors("image_upload_id"); res.status != 422 || len(f) != 1 || f[0] != tc.want {
+			t.Errorf("%s: update %d %s", name, res.status, res.body)
+		}
+		before2 := e.count(`select count(*) from products`)
+		res = e.do(http.MethodPost, base, newBody(map[string]any{"sku": "IMG-" + strings.ToUpper(strings.ReplaceAll(name, " ", "-")), "image_upload_id": tc.value}))
+		if f := res.fieldErrors("image_upload_id"); res.status != 422 || len(f) != 1 || f[0] != tc.want {
+			t.Errorf("%s: create %d %s", name, res.status, res.body)
+		}
+		if after := e.count(`select count(*) from products`); after != before2 {
+			t.Errorf("%s: a refused create left a product", name)
+		}
+	}
+	if got := e.snapshot(id); got != before {
+		t.Errorf("a refused update changed the product:\n%s\nwas\n%s", got, before)
+	}
+}
+
+func TestAStaleVersionWithAnImageChangeIs409AndChangesNothing(t *testing.T) {
+	e := newEnv(t)
+	first, second := e.uploadImage(), e.uploadImage()
+	id := e.createProduct(map[string]any{"image_upload_id": first})["id"].(string)
+	if res := e.do(http.MethodPatch, base+"/"+id, map[string]any{"version": 1, "name": "First"}); res.status != 200 {
+		t.Fatalf("%d %s", res.status, res.body)
+	}
+	before := e.snapshot(id)
+	for _, value := range []any{second, nil} {
+		res := e.do(http.MethodPatch, base+"/"+id, map[string]any{"version": 1, "image_upload_id": value})
+		if res.status != 409 {
+			t.Errorf("stale update with image %v: %d %s", value, res.status, res.body)
+		}
+	}
+	if got := e.snapshot(id); got != before {
+		t.Errorf("a stale update changed the product:\n%s\nwas\n%s", got, before)
 	}
 }

@@ -39,24 +39,25 @@ func (q *Queries) DeleteProductVariants(ctx context.Context, arg DeleteProductVa
 
 const getProduct = `-- name: GetProduct :one
 select p.id, p.sku, p.name, p.status, p.price, p.cost_price, p.category_id,
-       c.name as category_name, p.version, p.created_at, p.updated_at
+       c.name as category_name, p.image_upload_id, p.version, p.created_at, p.updated_at
 from products p
 join categories c on c.id = p.category_id
 where p.id = $1
 `
 
 type GetProductRow struct {
-	ID           uuid.UUID
-	Sku          string
-	Name         string
-	Status       string
-	Price        int64
-	CostPrice    int64
-	CategoryID   uuid.UUID
-	CategoryName string
-	Version      int32
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	ID            uuid.UUID
+	Sku           string
+	Name          string
+	Status        string
+	Price         int64
+	CostPrice     int64
+	CategoryID    uuid.UUID
+	CategoryName  string
+	ImageUploadID uuid.NullUUID
+	Version       int32
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // The product with its category's name, for every response that shows one.
@@ -72,6 +73,7 @@ func (q *Queries) GetProduct(ctx context.Context, id uuid.UUID) (GetProductRow, 
 		&i.CostPrice,
 		&i.CategoryID,
 		&i.CategoryName,
+		&i.ImageUploadID,
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -80,19 +82,20 @@ func (q *Queries) GetProduct(ctx context.Context, id uuid.UUID) (GetProductRow, 
 }
 
 const insertProduct = `-- name: InsertProduct :one
-insert into products (id, sku, name, category_id, status, price, cost_price)
-values ($1, $2, $3, $4, $5, $6, $7)
+insert into products (id, sku, name, category_id, status, price, cost_price, image_upload_id)
+values ($1, $2, $3, $4, $5, $6, $7, $8)
 returning id
 `
 
 type InsertProductParams struct {
-	ID         uuid.UUID
-	Sku        string
-	Name       string
-	CategoryID uuid.UUID
-	Status     string
-	Price      int64
-	CostPrice  int64
+	ID            uuid.UUID
+	Sku           string
+	Name          string
+	CategoryID    uuid.UUID
+	Status        string
+	Price         int64
+	CostPrice     int64
+	ImageUploadID uuid.NullUUID
 }
 
 func (q *Queries) InsertProduct(ctx context.Context, arg InsertProductParams) (uuid.UUID, error) {
@@ -104,6 +107,7 @@ func (q *Queries) InsertProduct(ctx context.Context, arg InsertProductParams) (u
 		arg.Status,
 		arg.Price,
 		arg.CostPrice,
+		arg.ImageUploadID,
 	)
 	var id uuid.UUID
 	err := row.Scan(&id)
@@ -271,21 +275,24 @@ update products set
   status = coalesce($4, status),
   price = coalesce($5, price),
   cost_price = coalesce($6, cost_price),
+  image_upload_id = case when $7::boolean then $8 else image_upload_id end,
   version = version + 1,
   updated_at = now()
-where id = $7 and version = $8
+where id = $9 and version = $10
 returning id, price
 `
 
 type UpdateProductParams struct {
-	Sku        pgtype.Text
-	Name       pgtype.Text
-	CategoryID uuid.NullUUID
-	Status     pgtype.Text
-	Price      pgtype.Int8
-	CostPrice  pgtype.Int8
-	ID         uuid.UUID
-	Version    int32
+	Sku              pgtype.Text
+	Name             pgtype.Text
+	CategoryID       uuid.NullUUID
+	Status           pgtype.Text
+	Price            pgtype.Int8
+	CostPrice        pgtype.Int8
+	SetImageUploadID bool
+	ImageUploadID    uuid.NullUUID
+	ID               uuid.UUID
+	Version          int32
 }
 
 type UpdateProductRow struct {
@@ -293,8 +300,9 @@ type UpdateProductRow struct {
 	Price int64
 }
 
-// The versioned update. A field is left alone when its value is null. It
-// always bumps the version, so a change that touches only variants moves it
+// The versioned update. A field is left alone when its value is null, except
+// the image, which is left alone unless set_image_upload_id is true (and then
+// a null removes it). It always bumps the version, so a change that touches only variants moves it
 // too. No row comes back when the id is unknown or the version is stale; the
 // handler then asks ProductExists to tell the two apart.
 func (q *Queries) UpdateProduct(ctx context.Context, arg UpdateProductParams) (UpdateProductRow, error) {
@@ -305,6 +313,8 @@ func (q *Queries) UpdateProduct(ctx context.Context, arg UpdateProductParams) (U
 		arg.Status,
 		arg.Price,
 		arg.CostPrice,
+		arg.SetImageUploadID,
+		arg.ImageUploadID,
 		arg.ID,
 		arg.Version,
 	)

@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -27,6 +28,7 @@ import (
 	"github.com/amornnan19/backroom/apps/api/internal/mailer"
 	"github.com/amornnan19/backroom/apps/api/internal/products"
 	"github.com/amornnan19/backroom/apps/api/internal/suppliers"
+	"github.com/amornnan19/backroom/apps/api/internal/uploads"
 )
 
 func init() {
@@ -81,8 +83,8 @@ func unreachablePool(t *testing.T) *pgxpool.Pool {
 
 func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
-// server is the real router: httpserver.Build with the auth, suppliers, categories and products routes, as
-// cmd/api builds it.
+// server is the real router: httpserver.Build with the auth, suppliers, categories, products and uploads
+// routes, as cmd/api builds it.
 type server struct {
 	*httptest.Server
 	routes []httpx.Route
@@ -90,17 +92,32 @@ type server struct {
 
 func newServer(t *testing.T, pool *pgxpool.Pool, mail mailer.Mailer) *server {
 	t.Helper()
+	return newServerWith(t, pool, mail, 0)
+}
+
+// newServerWith is newServer with the uploads read deadline shortened to
+// uploadTimeout when that is above zero.
+func newServerWith(t *testing.T, pool *pgxpool.Pool, mail mailer.Mailer, uploadTimeout time.Duration) *server {
+	t.Helper()
 	log := quietLog()
 	h := auth.New(pool, log, mail, auth.Options{PublicURL: "http://localhost:5173"})
 	t.Cleanup(func() { _ = h.Close(context.Background()) })
 	sup := suppliers.New(pool, log)
 	cat := categories.New(pool, log)
 	prod := products.New(pool, log)
+	up, err := uploads.New(pool, log, filepath.Join(t.TempDir(), "uploads"))
+	if err != nil {
+		t.Fatalf("uploads: %v", err)
+	}
+	if uploadTimeout > 0 {
+		up.SetReadTimeout(uploadTimeout)
+	}
 	srv, routes := httpserver.Build(config.Config{}, log, pool, func(r *httpx.Router) {
 		h.Register(r)
 		sup.Register(r, h.Authenticated)
 		cat.Register(r, h.Authenticated)
 		prod.Register(r, h.Authenticated)
+		up.Register(r, h.Authenticated)
 	})
 	ts := httptest.NewServer(srv.Handler)
 	t.Cleanup(ts.Close)
@@ -236,7 +253,12 @@ func TestEveryOperationIsComplete(t *testing.T) {
 			want = append(want, "401")
 		}
 		if op.RequestBody != nil {
-			want = append(want, "400", "413", "415", "422")
+			want = append(want, "422")
+			// A JSON body can be malformed, too large or of the wrong type; the
+			// multipart upload reports all of those as a 422 on `file`.
+			if op.RequestBody.Value.Content.Get("application/json") != nil {
+				want = append(want, "400", "413", "415")
+			}
 		}
 		for _, status := range want {
 			if op.Responses.Value(status) == nil {

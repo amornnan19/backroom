@@ -1,7 +1,7 @@
 -- The product with its category's name, for every response that shows one.
 -- name: GetProduct :one
 select p.id, p.sku, p.name, p.status, p.price, p.cost_price, p.category_id,
-       c.name as category_name, p.version, p.created_at, p.updated_at
+       c.name as category_name, p.image_upload_id, p.version, p.created_at, p.updated_at
 from products p
 join categories c on c.id = p.category_id
 where p.id = $1;
@@ -12,16 +12,17 @@ where product_id = $1
 order by sku, id;
 
 -- name: InsertProduct :one
-insert into products (id, sku, name, category_id, status, price, cost_price)
-values ($1, $2, $3, $4, $5, $6, $7)
+insert into products (id, sku, name, category_id, status, price, cost_price, image_upload_id)
+values ($1, $2, $3, $4, $5, $6, $7, $8)
 returning id;
 
 -- name: InsertProductVariant :exec
 insert into product_variants (id, product_id, sku, name, price_delta)
 values ($1, $2, $3, $4, $5);
 
--- The versioned update. A field is left alone when its value is null. It
--- always bumps the version, so a change that touches only variants moves it
+-- The versioned update. A field is left alone when its value is null, except
+-- the image, which is left alone unless set_image_upload_id is true (and then
+-- a null removes it). It always bumps the version, so a change that touches only variants moves it
 -- too. No row comes back when the id is unknown or the version is stale; the
 -- handler then asks ProductExists to tell the two apart.
 -- name: UpdateProduct :one
@@ -32,6 +33,7 @@ update products set
   status = coalesce(sqlc.narg(status), status),
   price = coalesce(sqlc.narg(price), price),
   cost_price = coalesce(sqlc.narg(cost_price), cost_price),
+  image_upload_id = case when sqlc.arg(set_image_upload_id)::boolean then sqlc.narg(image_upload_id) else image_upload_id end,
   version = version + 1,
   updated_at = now()
 where id = sqlc.arg(id) and version = sqlc.arg(version)
