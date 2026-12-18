@@ -11,8 +11,7 @@ services:
       POSTGRES_DB: backroom_dev
     # A development and test database that the seed can rebuild, so durability
     # is traded for speed: the test suite creates and drops a database per
-    # test, and every DROP DATABASE forces a checkpoint. With fsync on, a full
-    # parallel test run stalled the Docker VM on macOS. Never copy these flags
+    # test, and every DROP DATABASE forces a checkpoint. Never copy these flags
     # to a database whose data matters.
     command:
       - postgres
