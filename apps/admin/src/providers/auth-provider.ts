@@ -1,0 +1,319 @@
+import type { AuthProvider, CheckResponse } from "@refinedev/core";
+import * as authApi from "../api/auth";
+import {
+  fieldMessage,
+  isRequestError,
+  isUnreachable,
+  tooManyAttempts,
+  tooManyRequests,
+  unreachableText,
+} from "../api/errors";
+import { clearCsrfToken, setCsrfToken, type RequestError } from "../api/http";
+import type { Me, UpdateMeRequest } from "../api";
+
+// Session state kept in memory: the identity returned by `GET /me`, and the
+// request that is fetching it. The CSRF token lives in `api/http.ts`.
+let identity: Me | undefined;
+let inflight: Promise<Me> | undefined;
+// Bumped by every sign-out, so a `/me` that was asked for before it cannot
+// restore the identity and token of a session that has ended.
+let generation = 0;
+
+// Forget the signed-in user: on logout, on a 401, and between tests.
+export function resetSession() {
+  generation += 1;
+  identity = undefined;
+  inflight = undefined;
+  clearCsrfToken();
+}
+
+function remember(me: Me): Me {
+  const { csrf_token: csrfToken, ...rest } = me;
+  if (csrfToken !== undefined) {
+    setCsrfToken(csrfToken);
+  }
+  identity = rest;
+  return rest;
+}
+
+// `GET /me`; callers that ask while one is in flight share it. An answer that
+// arrives after a sign-out is dropped and the question asked again.
+function loadMe(): Promise<Me> {
+  if (!inflight) {
+    const asked = generation;
+    const request: Promise<Me> = authApi
+      .getMe()
+      .then(
+        ({ data }) => (asked === generation ? remember(data) : loadMe()),
+        (error: unknown) => {
+          if (asked !== generation) {
+            return loadMe();
+          }
+          throw error;
+        },
+      )
+      .finally(() => {
+        if (inflight === request) {
+          inflight = undefined;
+        }
+      });
+    inflight = request;
+  }
+  return inflight;
+}
+
+function asRequestError(error: unknown): RequestError {
+  return isRequestError(error)
+    ? error
+    : { statusCode: 0, message: "Network error" };
+}
+
+const maxPathLength = 1000;
+
+function isLocalPath(value: string): boolean {
+  if (
+    value.length > maxPathLength ||
+    value[0] !== "/" ||
+    value[1] === "/" ||
+    value[1] === "\\"
+  ) {
+    return false;
+  }
+  for (const char of value) {
+    const code = char.charCodeAt(0);
+    if (code < 0x20 || code === 0x7f) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// A same-origin path: one leading slash, not `//host` or `/\host` (also once
+// percent-decoded: Refine decodes `to` a second time), no control characters
+// (a browser strips tabs and newlines from a URL), and not absurdly long.
+export function safePath(to: unknown): string | undefined {
+  if (typeof to !== "string" || !isLocalPath(to)) {
+    return undefined;
+  }
+  try {
+    if (!isLocalPath(decodeURIComponent(to))) {
+      return undefined;
+    }
+  } catch {
+    return undefined;
+  }
+  return to;
+}
+
+// The one place that decides what to do with a `to` query parameter, for the
+// login page (with Refine's parsed value) and for `login`. `valid` is false
+// when a `to` is present but is not a single safe path: an array or object
+// (`to[0]=...`), a repeated `to`, an absolute URL, `//host`, ...
+export function readTo(
+  parsed: unknown,
+  search: string,
+): { valid: boolean; path?: string } {
+  const raw = new URLSearchParams(search);
+  const repeated = raw.getAll("to").length > 1;
+  const nested = [...raw.keys()].some((key) => key.startsWith("to["));
+  if (parsed === undefined && !repeated && !nested) {
+    return { valid: true };
+  }
+  const path = safePath(parsed);
+  if (repeated || nested || path === undefined) {
+    return { valid: false };
+  }
+  return { valid: true, path };
+}
+
+function currentQuery(name: string): string | null {
+  return new URLSearchParams(window.location.search).get(name);
+}
+
+function loginMessage(error: RequestError): string {
+  if (isUnreachable(error)) {
+    return unreachableText;
+  }
+  switch (error.statusCode) {
+    case 401:
+      return "Invalid email or password.";
+    case 429:
+      return tooManyAttempts(error.retryAfter);
+    case 503:
+      return "The server is busy. Try again in a moment.";
+    default:
+      return "Could not sign in. Try again.";
+  }
+}
+
+function genericMessage(error: RequestError, fallback: string): string {
+  if (isUnreachable(error)) {
+    return unreachableText;
+  }
+  return error.statusCode === 503
+    ? "The server is busy. Try again in a moment."
+    : fallback;
+}
+
+export const authProvider = {
+  async login({
+    email,
+    password,
+    to,
+  }: {
+    email: string;
+    password: string;
+    to?: unknown;
+  }) {
+    try {
+      await authApi.login({ email, password });
+      await loadMe();
+    } catch (error) {
+      resetSession();
+      return {
+        success: false,
+        error: {
+          name: "Sign-in failed",
+          message: loginMessage(asRequestError(error)),
+        },
+      };
+    }
+    return {
+      success: true,
+      redirectTo: readTo(to, window.location.search).path ?? "/",
+    };
+  },
+
+  async logout() {
+    try {
+      await authApi.logout();
+    } catch {
+      // The session is forgotten here whether or not the server heard us.
+    }
+    resetSession();
+    return { success: true, redirectTo: "/login" };
+  },
+
+  async check(): Promise<CheckResponse> {
+    try {
+      await loadMe();
+      return { authenticated: true };
+    } catch (error) {
+      const failure = asRequestError(error);
+      if (failure.statusCode === 401) {
+        resetSession();
+        return { authenticated: false, redirectTo: "/login", logout: true };
+      }
+      return {
+        authenticated: false,
+        error: {
+          name: "Session check failed",
+          message: genericMessage(failure, failure.message),
+        },
+      };
+    }
+  },
+
+  async onError(error: unknown) {
+    if (isRequestError(error) && error.statusCode === 401) {
+      // Back to where the user was once they sign in again.
+      const here = safePath(
+        `${window.location.pathname}${window.location.search}`,
+      );
+      const back =
+        here && !here.startsWith("/login")
+          ? `&to=${encodeURIComponent(here)}`
+          : "";
+      return { logout: true, redirectTo: `/login?reason=expired${back}` };
+    }
+    // 403 is shown by the caller and keeps the session; so is anything else.
+    return {};
+  },
+
+  async getIdentity(): Promise<Me> {
+    return identity ?? loadMe();
+  },
+
+  // Permissions depend on the active branch, which arrives with issues #20-#22.
+  async getPermissions() {
+    return null;
+  },
+
+  async forgotPassword({ email }: { email: string }) {
+    try {
+      await authApi.forgotPassword({ email });
+    } catch (error) {
+      const failure = asRequestError(error);
+      return {
+        success: false,
+        error: {
+          name: "Request failed",
+          message:
+            failure.statusCode === 429
+              ? tooManyRequests(failure.retryAfter)
+              : genericMessage(
+                  failure,
+                  "Could not send the reset link. Try again.",
+                ),
+        },
+      };
+    }
+    return {
+      success: true,
+      successNotification: {
+        message: "If that address has an account, a reset link is on its way.",
+      },
+    };
+  },
+
+  async updatePassword({ password }: { password: string }) {
+    // `field` tells the page where to show it: the link (`token`), the
+    // password field (`new_password`) or a general alert.
+    const failed = (message: string, field?: "token" | "new_password") => ({
+      success: false,
+      error: { name: "Password reset failed", message },
+      field,
+    });
+    const token = currentQuery("token");
+    if (!token) {
+      return failed("This reset link is incomplete.", "token");
+    }
+    try {
+      await authApi.resetPassword({ token, new_password: password });
+    } catch (error) {
+      const failure = asRequestError(error);
+      if (failure.statusCode === 422) {
+        if (failure.errors?.token) {
+          return failed("This reset link is invalid or has expired.", "token");
+        }
+        const weak = fieldMessage(failure, "new_password");
+        if (weak) {
+          return failed(weak, "new_password");
+        }
+      }
+      if (failure.statusCode === 429) {
+        return failed(tooManyRequests(failure.retryAfter));
+      }
+      return failed(
+        genericMessage(failure, "Could not change the password. Try again."),
+      );
+    }
+    return {
+      success: true,
+      redirectTo: "/login",
+      successNotification: {
+        message: "Password changed. Sign in with your new password.",
+      },
+    };
+  },
+
+  // Not part of Refine's `AuthProvider`: the profile page calls it directly.
+  async updateIdentity(values: UpdateMeRequest): Promise<Me> {
+    const { data } = await authApi.updateMe(values);
+    // `PATCH /me` carries no csrf_token; the one held stays valid.
+    identity = data;
+    return data;
+  },
+} satisfies AuthProvider & {
+  updateIdentity: (values: UpdateMeRequest) => Promise<Me>;
+};

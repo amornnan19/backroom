@@ -1,0 +1,174 @@
+import type { HttpError } from "@refinedev/core";
+import type { ApiError } from "./index";
+
+// The only place that calls `fetch`. Every API call goes through `request`.
+
+// `fromApi` is false when a 5xx came with a body that is not the API's error
+// shape: that is a proxy or a crashed server, not the API answering.
+export type RequestError = HttpError & {
+  retryAfter?: number;
+  fromApi?: false;
+};
+
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+type Options = {
+  body?: unknown;
+  query?: Record<string, string | number | boolean | undefined>;
+  signal?: AbortSignal;
+};
+
+const unsafeMethods = new Set<Method>(["POST", "PUT", "PATCH", "DELETE"]);
+
+// The CSRF token lives in this variable only: never in localStorage,
+// sessionStorage or a cookie, so a page reload asks `GET /me` for it again.
+let csrfToken: string | undefined;
+
+export function setCsrfToken(token: string) {
+  csrfToken = token;
+}
+
+export function clearCsrfToken() {
+  csrfToken = undefined;
+}
+
+function parseApiError(value: unknown): ApiError | undefined {
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  const { statusCode, message, errors } = value as Record<string, unknown>;
+  if (typeof statusCode !== "number" || typeof message !== "string") {
+    return undefined;
+  }
+  const parsed: ApiError = { statusCode, message };
+  if (typeof errors === "object" && errors !== null) {
+    const fields = Object.entries(errors);
+    if (
+      fields.every(
+        ([, messages]) =>
+          Array.isArray(messages) &&
+          messages.every((item) => typeof item === "string"),
+      )
+    ) {
+      parsed.errors = errors as NonNullable<ApiError["errors"]>;
+    }
+  }
+  return parsed;
+}
+
+function parseRetryAfter(header: string | null): number | undefined {
+  if (header === null || header.trim() === "") {
+    return undefined;
+  }
+  const seconds = Number(header);
+  if (Number.isFinite(seconds)) {
+    return seconds >= 0 ? seconds : undefined;
+  }
+  // An HTTP-date, as seconds from now.
+  const at = Date.parse(header);
+  return Number.isNaN(at)
+    ? undefined
+    : Math.max(0, Math.ceil((at - Date.now()) / 1000));
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  const text = await response.text();
+  return text === "" ? undefined : JSON.parse(text);
+}
+
+async function toError(response: Response): Promise<RequestError> {
+  let body: ApiError | undefined;
+  try {
+    body = parseApiError(await readJson(response));
+  } catch {
+    body = undefined;
+  }
+  // The status line is the truth; a body that says otherwise is ignored.
+  const error: RequestError = {
+    statusCode: response.status,
+    message: body?.message ?? "Request failed",
+  };
+  if (!body && response.status >= 500) {
+    error.fromApi = false;
+  }
+  if (body?.errors) {
+    error.errors = body.errors;
+  }
+  const retryAfter = parseRetryAfter(response.headers.get("Retry-After"));
+  if (retryAfter !== undefined) {
+    error.retryAfter = retryAfter;
+  }
+  return error;
+}
+
+export async function request<T>(
+  method: Method,
+  path: string,
+  { body, query, signal }: Options = {},
+): Promise<T> {
+  // Only a path on this origin: a stray absolute URL would carry the CSRF
+  // token (and the cookie, for the same site) somewhere else.
+  if (!/^\/(?![/\\])/.test(path)) {
+    throw new Error("request: path must start with a single /");
+  }
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (unsafeMethods.has(method) && csrfToken !== undefined) {
+    headers["X-CSRF-Token"] = csrfToken;
+  }
+
+  let url = path;
+  if (query) {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined) {
+        params.set(key, String(value));
+      }
+    }
+    const search = params.toString();
+    if (search !== "") {
+      url += `?${search}`;
+    }
+  }
+
+  let response: Response;
+  try {
+    const init: RequestInit = {
+      method,
+      headers,
+      credentials: "same-origin",
+    };
+    if (body !== undefined) {
+      init.body = JSON.stringify(body);
+    }
+    if (signal) {
+      init.signal = signal;
+    }
+    response = await fetch(url, init);
+  } catch (error) {
+    if (
+      signal?.aborted ||
+      (error instanceof DOMException && error.name === "AbortError")
+    ) {
+      throw error;
+    }
+    throw { statusCode: 0, message: "Network error" } satisfies RequestError;
+  }
+
+  if (!response.ok) {
+    throw await toError(response);
+  }
+  if (response.status === 204) {
+    return undefined as T;
+  }
+  try {
+    return (await readJson(response)) as T;
+  } catch {
+    throw {
+      statusCode: response.status,
+      message: "Request failed",
+    } satisfies RequestError;
+  }
+}
