@@ -66,6 +66,14 @@ repeat. The repository is public: no real credentials or personal data, and
 - Any `http.ResponseWriter` wrapper implements `Unwrap()`, and if it tracks
   whether the response has started, `FlushError()` and `Flush()` too
   (`http.ResponseController` calls `FlushError` before unwrapping).
+- A route that reads or writes a large body (an upload, a file) sets its own
+  deadline with `http.NewResponseController(w).SetReadDeadline` /
+  `SetWriteDeadline`: the server-wide `ReadTimeout` (15 s) and `WriteTimeout`
+  (30 s) are sized for JSON. Prove it with `curl --limit-rate`; a test on
+  loopback finishes in milliseconds and shows nothing.
+- A stored file is named by the server and read by id. A client file name or
+  `Content-Type` is never used, stored, logged or returned; the type comes from
+  the content.
 - Never log headers, query strings, bodies, or `DATABASE_URL`.
 
 ## Tests
@@ -133,6 +141,13 @@ repeat. The repository is public: no real credentials or personal data, and
   component produces, written down from its source. For drag and drop, also
   drive one drop of each shape in a real browser with real pointer
   coordinates and compare the request with the indicator that was shown.
+- A test that opens an Ant Design `Dropdown` waits for the frames the menu
+  asked for before using it: rc-dropdown focuses the menu three animation
+  frames after it opens, and a fake API that answers sooner lets the menu take
+  focus back from where the screen put it. A test's time limit is longer than
+  the longest `waitFor`, or a timed-out test runs on into the next one.
+- Replacing something the user already has (an image) keeps the old one until
+  the new one is saved; never clear first and upload second.
 - Never stop keyboard event propagation on a `Dropdown` or `Popover`
   trigger: rc-dropdown handles Tab and Escape on `window`.
 - A disabled control says why inside itself (a second line in a menu item),
