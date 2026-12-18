@@ -18,3 +18,7 @@ export type UpdateMeRequest = Schemas["UpdateMeRequest"];
 export type ChangePasswordRequest = Schemas["ChangePasswordRequest"];
 export type ForgotPasswordRequest = Schemas["ForgotPasswordRequest"];
 export type ResetPasswordRequest = Schemas["ResetPasswordRequest"];
+export type ListEnvelope = Schemas["ListEnvelope"];
+export type CursorListEnvelope = Schemas["CursorListEnvelope"];
+export type ManyEnvelope = Schemas["ManyEnvelope"];
+export type ItemEnvelope = Schemas["ItemEnvelope"];
