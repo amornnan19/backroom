@@ -12,6 +12,13 @@ repeat. The repository is public: no real credentials or personal data, and
   Database tests **skip** without a database, so `make check` proves nothing
   about the schema; run `make test-db` for anything that touches SQL.
 - `make generate` after changing `apps/api/queries/` or a migration.
+- If `make test-db` runs for minutes or `docker ps` hangs, stop the test
+  processes and compare the clocks: `date -u` against `docker exec
+  backroom-db-1 date -u`. A full parallel run once starved the Docker VM on
+  macOS; its clock fell behind, and tests that wait on database time then spin
+  at full CPU, which keeps the VM starved. Restarting the Docker VM resets the
+  clock. `test-db` runs four packages at a time and the development database
+  has fsync off for this reason.
 - `make` reads `.env`, which wins over shell variables; override with
   `make target VAR=value`.
 
