@@ -246,7 +246,10 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	}
 	ctx := r.Context()
 	// Products are global: no base condition.
-	sql, args := q.Select(listColumns, listFrom, listquery.Cond{})
+	sql, args, err := q.Select(listColumns, listFrom, listquery.Cond{})
+	if err != nil {
+		return err
+	}
 	rows, err := h.pool.Query(ctx, sql, args...)
 	if err != nil {
 		return err
@@ -263,7 +266,10 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 		httpx.WriteMany(w, data)
 		return nil
 	}
-	countSQL, countArgs := q.Count(listFrom, listquery.Cond{})
+	countSQL, countArgs, err := q.Count(listFrom, listquery.Cond{})
+	if err != nil {
+		return err
+	}
 	var total int
 	if err := h.pool.QueryRow(ctx, countSQL, countArgs...).Scan(&total); err != nil {
 		return err

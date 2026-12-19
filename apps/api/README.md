@@ -4,7 +4,8 @@ Go API for the back office app. This is the skeleton: configuration, logging,
 a PostgreSQL pool, health endpoints, graceful shutdown, the database schema
 (migrations and sqlc), session authentication (`/api/v1/auth`), suppliers
 (`/api/v1/suppliers`), the category tree (`/api/v1/categories`) and products with
-their variants (`/api/v1/products`) and image uploads (`/api/v1/uploads`). The other resources come in later issues.
+their variants (`/api/v1/products`), image uploads (`/api/v1/uploads`) and the first
+tenant-scoped resource, stock levels (`/api/v1/stock-levels`, read-only). The other resources come in later issues.
 
 See [docs/spec.md](../../docs/spec.md): section 3 (stack), section 4 (domain
 model and rules), section 5 (API conventions), section 9 (tests).
@@ -137,6 +138,53 @@ A route and its documentation land in the same change: register routes with
 `httpx.Router.Handle`, add the path to `openapi.yaml`, and add the request that
 triggers each documented response to `internal/contract`. `make check` runs the
 tests that need no database; `make test-db` runs all of them.
+
+## Tenancy
+
+Branch resources (`stock_levels`, and later movements, purchase orders and
+orders) are tenant-scoped: the active branch is the `X-Branch-Id` header, and
+`internal/tenant` checks it on every request. Global resources (products,
+categories, suppliers, uploads) do not run the check and ignore the header,
+valid or not.
+
+- **Register a tenant route** with `httpx.Router.HandleTenant` on a router from
+  `WithTenant(tenants.Chain(authn.Authenticated))` (see `cmd/api`). The one
+  wrapper is session, then CSRF, then the branch check, so a tenant route
+  cannot be registered without it. `Router.Routes()` reports each route's
+  `Tenant` flag, and the contract test requires the `BranchId` parameter in
+  `openapi.yaml` on exactly those routes and sends each of them no header (400)
+  and a branch the caller cannot use (403).
+- **The scope.** The middleware puts a `tenant.Scope` in the context
+  (`tenant.FromContext`): `BranchID()` and `RoleID()`. Nothing else can build a
+  non-zero `Scope`. The zero `Scope` fails closed: its `BranchID()` is
+  `uuid.Nil`, which matches no row, and an insert refuses it.
+- **Rule 1, lists.** A `listquery.Resource` with a `BranchColumn` is listed
+  only through `SelectScoped` and `CountScoped`, which `AND` the branch outside
+  every filter and `or` group; `Select` and `Count` return a 500 for it, and the
+  scoped ones for a resource without one.
+- **Rule 2, records.** A lookup, update or delete of a tenant-scoped row takes
+  `(id, branch_id)` in one statement. `make check` runs a test that reads
+  `queries/*.sql` and fails for a statement on a table in `tenant.Tables`
+  without a `branch_id` predicate. The test strips comments and string
+  literals, then requires, for every tenant table in the statement under each
+  alias, `<alias>.branch_id = <parameter or a scoped alias's branch_id>` as a
+  top-level `and` term of a `where` or an inner `join ... on` of the level that
+  introduces it (an unqualified `branch_id = $n` only when the statement names
+  one tenant table once; a top-level `or` in a `where` or `on` is refused). An
+  insert satisfies its target with `branch_id` in the column list, and every
+  other tenant table in it still needs a predicate. A child table passes by
+  joining its parent, or by `exists (select ... where parent.id = child.fk and
+  parent.branch_id = $n)`, with the parent scoped. The test reads this
+  project's query style, not SQL: for a `union`, an insert into a child table,
+  a second `;`, a tenant table it cannot place, or a statement without a
+  `-- name: X :kind` line it fails with "too complex", and the query goes in
+  the test's `exempt` map with a reason.
+- **Answers.** 400: the header is missing, empty, not a uuid or sent twice. 403
+  `no access to this branch`: the branch does not exist, is inactive or is not
+  assigned to the staff member (one answer for the three, so existence is not
+  revealed; the assignment is read on every request). 404: the record does not
+  exist or belongs to another branch, never a 403. The access log line of a
+  tenant route carries `branch_id`.
 
 ## Health endpoints
 
@@ -697,9 +745,10 @@ countSQL, countArgs := q.Count(from, base)
 // httpx.WriteList(w, rows, total)
 ```
 
-`Select` and `Count` number the placeholders after `base.Args`. `Where`,
-`OrderBy` and `LimitOffset` return the single clauses (`where ...`,
-`order by ...`, `limit ... offset ...`) for a query that needs a different shape.
+`Select` and `Count` number the placeholders after `base.Args`. The single
+clauses (where, order by, limit) are not exported: a list can only be built
+through `Select`, `Count`, `SelectScoped` and `CountScoped`, so a tenant-scoped
+list cannot be built without its branch predicate.
 `columns` and `from` are trusted text from the handler, never from the request.
 
 Responses: `httpx.WriteList(w, data, total)` writes `{"data":[...],"total":n}`,

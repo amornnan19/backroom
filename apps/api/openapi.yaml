@@ -63,8 +63,10 @@ info:
     and `Ids`; a list takes either `page` mode, `cursor` mode or `ids` mode, and
     every parameter error is a 422 keyed by the parameter. Tenant-scoped
     resources read the active branch from the `X-Branch-Id` header
-    (`BranchId`). A record that does not exist, or belongs to another branch,
-    is a 404. A stale `version` or an illegal status change is a 409.
+    (`BranchId`): a missing or malformed header is a 400, a branch the staff
+    member cannot use is a 403 (the same answer for a branch that does not
+    exist, is inactive or is not assigned). A record that does not exist, or
+    belongs to another branch, is a 404. A stale `version` or an illegal status change is a 409.
 servers:
   - url: /
 tags:
@@ -80,6 +82,8 @@ tags:
     description: What the shop sells, with its variants. Not tied to a branch.
   - name: Uploads
     description: Product images. Not tied to a branch.
+  - name: Stock levels
+    description: On-hand and reserved stock per variant in the active branch (read-only).
 paths:
   /healthz:
     get:
@@ -1462,6 +1466,93 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/stock-levels:
+    get:
+      operationId: listStockLevels
+      summary: List stock levels of the active branch
+      description: |
+        Tenant-scoped: only the levels of the branch in `X-Branch-Id` are
+        listed, whatever the filters. Page mode (`page`, `per_page`, `sort`,
+        `filters`) answers `{data, total}`; the default order is
+        `variant.sku`. Cursor mode (`cursor`, `per_page`) answers `{data,
+        next_cursor}`, newest id first. `ids` (many mode) answers `{data}` with
+        exactly those levels of the branch, ordered by id; an id of another
+        branch is left out. Sortable and filterable: `variant.sku`,
+        `variant.name`, `product.name`, `on_hand`, `reserved`, `updated_at`.
+        Any signed-in staff member of the branch may call it for now; roles
+        come with the permissions work.
+      tags: [Stock levels]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/BranchId'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Filters'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Ids'
+      responses:
+        '200':
+          description: A page with the total, a cursor page, or the levels asked for by `ids`.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/StockLevelList'
+                  - $ref: '#/components/schemas/StockLevelCursorList'
+                  - $ref: '#/components/schemas/StockLevelMany'
+        '400':
+          $ref: '#/components/responses/InvalidBranchHeader'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/NoBranchAccess'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/stock-levels/{id}:
+    parameters:
+      - $ref: '#/components/parameters/StockLevelId'
+    get:
+      operationId: getStockLevel
+      summary: Get one stock level of the active branch
+      description: |
+        A level of another branch is a 404, never a 403. A malformed id is a
+        404 too, since no such record can exist.
+      tags: [Stock levels]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/BranchId'
+      responses:
+        '200':
+          description: The stock level.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockLevelResponse'
+        '400':
+          $ref: '#/components/responses/InvalidBranchHeader'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/NoBranchAccess'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 components:
   securitySchemes:
     sessionCookie:
@@ -1583,6 +1674,14 @@ components:
         presented.
       schema:
         type: string
+    StockLevelId:
+      name: id
+      in: path
+      required: true
+      description: The stock level's id (uuid, the 36-character form).
+      schema:
+        type: string
+        format: uuid
     SupplierId:
       name: id
       in: path
@@ -1621,8 +1720,9 @@ components:
       required: true
       description: |
         The active branch (uuid, the 36-character form). A branch the staff
-        member does not belong to, or an inactive one, is 403; a missing or
-        malformed header is 422 on `X-Branch-Id`.
+        member does not belong to, or an inactive or unknown one, is 403. On a
+        tenant-scoped route a missing, malformed or repeated header is 400;
+        `getPermissions` answers 422 on `X-Branch-Id` instead.
       schema:
         type: string
         format: uuid
@@ -1668,6 +1768,29 @@ components:
       description: |
         Authenticated but not allowed: an invalid CSRF token, a cross-origin
         unsafe request, or a branch the staff member does not belong to.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InvalidBranchHeader:
+      description: |
+        `X-Branch-Id` is missing, empty, not a uuid in its 36-character form,
+        or sent more than once.
+      headers:
+        X-Request-Id:
+          $ref: '#/components/headers/RequestId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NoBranchAccess:
+      description: |
+        The staff member cannot use the branch in `X-Branch-Id`: it does not
+        exist, is inactive, or is not assigned to them. The answer is the same
+        for the three, so it does not reveal which branches exist.
       headers:
         X-Request-Id:
           $ref: '#/components/headers/RequestId'
@@ -2084,6 +2207,97 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Supplier'
+    StockLevelRef:
+      type: object
+      additionalProperties: false
+      required: [id, sku, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        sku:
+          type: string
+        name:
+          type: string
+    StockLevel:
+      type: object
+      additionalProperties: false
+      required: [id, variant, product, on_hand, reserved, available, version, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        variant:
+          $ref: '#/components/schemas/StockLevelRef'
+        product:
+          $ref: '#/components/schemas/StockLevelRef'
+        on_hand:
+          type: integer
+          format: int32
+          minimum: 0
+        reserved:
+          type: integer
+          format: int32
+          minimum: 0
+        available:
+          type: integer
+          format: int32
+          minimum: 0
+          description: '`on_hand` minus `reserved`.'
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    StockLevelResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/StockLevel'
+    StockLevelList:
+      description: Page mode.
+      type: object
+      additionalProperties: false
+      required: [data, total]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/StockLevel'
+        total:
+          type: integer
+          minimum: 0
+    StockLevelCursorList:
+      description: Cursor mode.
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/StockLevel'
+        next_cursor:
+          type: string
+          nullable: true
+          description: Pass it as `cursor` for the next page; `null` on the last page.
+    StockLevelMany:
+      description: Many mode (`ids`).
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/StockLevel'
     SupplierCreate:
       type: object
       additionalProperties: false

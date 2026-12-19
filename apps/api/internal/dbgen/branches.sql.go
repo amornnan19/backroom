@@ -30,6 +30,28 @@ func (q *Queries) GetBranch(ctx context.Context, id uuid.UUID) (Branch, error) {
 	return i, err
 }
 
+const getBranchRole = `-- name: GetBranchRole :one
+select sb.role_id
+from staff_branches sb
+join branches b on b.id = sb.branch_id
+where sb.staff_id = $1 and sb.branch_id = $2 and b.is_active
+`
+
+type GetBranchRoleParams struct {
+	StaffID  uuid.UUID
+	BranchID uuid.UUID
+}
+
+// The branch check of a tenant route, run on every request: the role of the
+// staff member in the branch, and no row when the branch does not exist, is
+// inactive or is not assigned to them.
+func (q *Queries) GetBranchRole(ctx context.Context, arg GetBranchRoleParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getBranchRole, arg.StaffID, arg.BranchID)
+	var role_id uuid.UUID
+	err := row.Scan(&role_id)
+	return role_id, err
+}
+
 const listActiveBranches = `-- name: ListActiveBranches :many
 select id, created_at, updated_at, version, name, code, is_active from branches where is_active order by code
 `

@@ -67,7 +67,7 @@ func TestOperatorTemplates(t *testing.T) {
 				raw = "[" + raw + "]"
 			}
 			q := mustParse(t, filters(raw))
-			sql, args := q.Where(1)
+			sql, args := q.whereClause(1)
 			if sql != "where "+c.sql {
 				t.Fatalf("sql %q, want %q", sql, "where "+c.sql)
 			}
@@ -94,7 +94,7 @@ func TestGroups(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sql, args := mustParse(t, filters(tc.json)).Where(1)
+			sql, args := mustParse(t, filters(tc.json)).whereClause(1)
 			if sql != tc.sql || len(args) != tc.nargs {
 				t.Fatalf("%q %v, want %q with %d args", sql, args, tc.sql, tc.nargs)
 			}
@@ -247,7 +247,7 @@ func TestSelectAndCount(t *testing.T) {
 		"page", "2", "per_page", "10", "sort", "-price",
 		"filters", `[`+f("sku", "startswith", `"TS"`)+`,`+f("price", "between", `[1,9]`)+`]`))
 	base := Cond{SQL: "p.status <> $1 and p.price > $2", Args: []any{"archived", int64(0)}}
-	sql, args := q.Select("p.id, p.sku", "products p join categories c on c.id = p.category_id", base)
+	sql, args, _ := q.Select("p.id, p.sku", "products p join categories c on c.id = p.category_id", base)
 	want := "select p.id, p.sku from products p join categories c on c.id = p.category_id" +
 		" where (p.status <> $1 and p.price > $2) and p.sku ilike $3 escape '\\' and p.price between $4 and $5" +
 		" order by p.price desc, p.id desc limit $6 offset $7"
@@ -257,19 +257,19 @@ func TestSelectAndCount(t *testing.T) {
 	if fmt.Sprint(args) != "[archived 0 TS% 1 9 10 10]" {
 		t.Fatalf("args %v", args)
 	}
-	sql, args = q.Count("products p", base)
+	sql, args, _ = q.Count("products p", base)
 	want = "select count(*) from products p where (p.status <> $1 and p.price > $2)" +
 		" and p.sku ilike $3 escape '\\' and p.price between $4 and $5"
 	if sql != want || len(args) != 5 {
 		t.Fatalf("count:\n%s %v", sql, args)
 	}
 	// no base, no filters
-	sql, args = mustParse(t, vals()).Select("*", "products p", Cond{})
+	sql, args, _ = mustParse(t, vals()).Select("*", "products p", Cond{})
 	if sql != "select * from products p order by p.name asc, p.id desc limit $1 offset $2" || len(args) != 2 {
 		t.Fatalf("bare: %s %v", sql, args)
 	}
 	// base only
-	sql, _ = mustParse(t, vals()).Count("products p", Cond{SQL: "p.x = $1", Args: []any{1}})
+	sql, _, _ = mustParse(t, vals()).Count("products p", Cond{SQL: "p.x = $1", Args: []any{1}})
 	if sql != "select count(*) from products p where p.x = $1" {
 		t.Fatalf("base only: %s", sql)
 	}
@@ -278,12 +278,12 @@ func TestSelectAndCount(t *testing.T) {
 func TestSelectCursorAndMany(t *testing.T) {
 	base := Cond{SQL: "p.status <> $1", Args: []any{"x"}}
 	q := mustParse(t, vals("cursor", EncodeCursor(mustUUID(uuidA)), "per_page", "5"))
-	sql, args := q.Select("*", "products p", base)
+	sql, args, _ := q.Select("*", "products p", base)
 	if sql != "select * from products p where (p.status <> $1) and p.id < $2 order by p.id desc limit $3" ||
 		fmt.Sprint(args) != "[x "+uuidA+" 6]" {
 		t.Fatalf("cursor: %s %v", sql, args)
 	}
-	sql, args = mustParse(t, vals("cursor", "")).Select("*", "products p", Cond{})
+	sql, args, _ = mustParse(t, vals("cursor", "")).Select("*", "products p", Cond{})
 	if sql != "select * from products p order by p.id desc limit $1" || fmt.Sprint(args) != "[21]" {
 		t.Fatalf("first cursor page: %s %v", sql, args)
 	}
@@ -297,7 +297,7 @@ func TestSelectCursorAndMany(t *testing.T) {
 
 func TestSelectMany(t *testing.T) {
 	q := mustParse(t, vals("ids", uuidA+","+uuidB))
-	sql, args := q.Select("*", "products p", Cond{})
+	sql, args, _ := q.Select("*", "products p", Cond{})
 	if sql != "select * from products p where p.id = any($1) order by p.id asc" ||
 		!reflect.DeepEqual(args, []any{[]string{uuidA, uuidB}}) {
 		t.Fatalf("%s %v", sql, args)

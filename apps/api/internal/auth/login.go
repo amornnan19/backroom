@@ -294,12 +294,16 @@ func (h *Handler) updateMe(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) permissions(w http.ResponseWriter, r *http.Request) error {
-	raw := r.Header.Get("X-Branch-Id")
-	if raw == "" {
+	vals := r.Header.Values("X-Branch-Id")
+	if len(vals) == 0 || (len(vals) == 1 && vals[0] == "") {
 		return httpx.Validation(map[string][]string{"X-Branch-Id": {"is required"}})
 	}
-	branchID, err := uuid.Parse(raw)
-	if err != nil || len(raw) != 36 {
+	var branchID uuid.UUID
+	var err error
+	if len(vals) == 1 {
+		branchID, err = uuid.Parse(vals[0])
+	}
+	if len(vals) != 1 || err != nil || len(vals[0]) != 36 {
 		return httpx.Validation(map[string][]string{"X-Branch-Id": {"must be a valid uuid"}})
 	}
 	id, _ := FromContext(r.Context())

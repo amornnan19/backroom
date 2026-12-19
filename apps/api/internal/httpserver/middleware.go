@@ -106,6 +106,7 @@ func accessLog(log *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		ctx, notes := httpx.WithAnnotations(r.Context())
 		defer func() {
 			rec := recover()
 			attrs := []any{
@@ -115,6 +116,7 @@ func accessLog(log *slog.Logger, next http.Handler) http.Handler {
 				"duration", time.Since(start),
 				"request_id", httpx.RequestID(r.Context()),
 			}
+			attrs = append(attrs, notes.Attrs()...)
 			if rec == http.ErrAbortHandler {
 				attrs = append(attrs, "aborted", true)
 			}
@@ -123,6 +125,6 @@ func accessLog(log *slog.Logger, next http.Handler) http.Handler {
 				panic(rec)
 			}
 		}()
-		next.ServeHTTP(sw, r)
+		next.ServeHTTP(sw, r.WithContext(ctx))
 	})
 }
