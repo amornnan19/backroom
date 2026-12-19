@@ -19,7 +19,13 @@ type Reported = { path: string; message: string; sent: string };
 // fields the user has touched, and the errors to show. The errors are drawn
 // from `validate` and from what the API said, not from Ant Design's rules,
 // so a rule the screen and the saving code both need is written once.
-export function useProductForm(initial: FormValues, mode: "create" | "edit") {
+export function useProductForm(
+  initial: FormValues,
+  mode: "create" | "edit",
+  // The user may see and write the cost price (`products:view_cost`). When
+  // not, the form's cost price does not count, whatever it holds.
+  canCost = true,
+) {
   const [form] = Form.useForm<FormValues>();
   const [values, setValues] = useState<FormValues>(initial);
   // A file is on its way to the API: the product cannot be saved meanwhile.
@@ -44,7 +50,9 @@ export function useProductForm(initial: FormValues, mode: "create" | "edit") {
     }
   }, [focusTick]);
 
-  const problems = validate(values);
+  const problems = validate(
+    canCost ? values : { ...values, cost_price: undefined },
+  );
 
   // Reads the form's store again, after the user typed or the page changed a
   // field itself.

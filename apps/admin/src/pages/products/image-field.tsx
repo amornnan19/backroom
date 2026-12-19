@@ -1,6 +1,7 @@
 import { useOnError } from "@refinedev/core";
 import { Button, Typography, Upload, type UploadFile } from "antd";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useAccess } from "../../access";
 import type { ProductImage, UploadResponse } from "../../api";
 import {
   failureMessage,
@@ -72,6 +73,9 @@ export function ImageField({
   onSessionEnded,
 }: Props) {
   const { mutate: checkError } = useOnError();
+  // Uploading and replacing need `uploads:create`; without it the image is
+  // only shown.
+  const canUpload = useAccess().can("uploads", "create");
   const [uploading, setUploading] = useState(false);
   const [problem, setProblem] = useState<string>();
   // The file a request could not send because the network failed.
@@ -218,6 +222,39 @@ export function ImageField({
       : [];
   const missing = value !== undefined && missingUrl === value.url;
   const shown = problem ?? message;
+
+  if (!canUpload) {
+    return (
+      <div role="group" aria-label="Image" className="backroom-image-field">
+        {value ? (
+          <div className="backroom-image-row">
+            <div className="backroom-image-tile">
+              {missing ? (
+                <div className="backroom-image-missing">
+                  <Icon path={tagPath} outline />
+                  <div>{imageMessages.missing}</div>
+                </div>
+              ) : (
+                <img
+                  src={value.url}
+                  alt="Product image"
+                  style={{ objectFit: "cover" }}
+                  onError={() => setMissingUrl(value.url)}
+                />
+              )}
+            </div>
+          </div>
+        ) : (
+          <Typography.Text type="secondary">No image</Typography.Text>
+        )}
+        {message ? (
+          <Typography.Text type="danger" role="alert">
+            {message}
+          </Typography.Text>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
     <div

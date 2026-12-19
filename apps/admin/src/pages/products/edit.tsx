@@ -21,6 +21,7 @@ import {
   unreachableText,
 } from "../../api/errors";
 import type { RequestError } from "../../api/http";
+import { useAccess } from "../../access";
 import { useBranchPath } from "../../branch";
 import { formatAmount } from "../../money";
 import { useCategoryChoices } from "./categories";
@@ -174,8 +175,13 @@ function ProductEditor({ product, reload }: EditorProps) {
     ProductUpdate
   >();
   const choices = useCategoryChoices();
+  const canCost = useAccess().can("products", "view_cost");
   const [initial] = useState(() => toFormValues(product));
-  const pf = useProductForm(initial, "edit");
+  const pf = useProductForm(initial, "edit", canCost);
+  // Without the permission the key is never sent, whatever the form holds (it
+  // can be lost while the page is open).
+  const costOf = (values: FormValues): FormValues =>
+    canCost ? values : { ...values, cost_price: undefined };
 
   // The last product the server confirmed: what the form is compared with,
   // and the `version` the next save sends. The ref is read by the save, which
@@ -208,13 +214,21 @@ function ProductEditor({ product, reload }: EditorProps) {
     };
   }, []);
 
-  const wire = toWire(pf.values);
+  const wire = toWire(costOf(pf.values));
   const changes = wire ? patchBody(wire, saved.wire) : undefined;
   const unsaved = !pf.valid || changes !== undefined;
   const signature = JSON.stringify(pf.values);
   useLeaveGuard((unsaved || saving || pf.uploading) && !session.ended);
 
   const saveRef = useRef<() => Promise<void>>(undefined);
+
+  // The cost price was refused and the permission is gone: what failed is
+  // sent again without it, so the save is no longer "failed for" these values.
+  const [costGone, setCostGone] = useState(false);
+  if (!canCost && !costGone) {
+    setCostGone(true);
+    setFailedFor(undefined);
+  }
 
   // The rows the server has just stored take their ids, or the next save
   // would send them as new rows again.
@@ -344,7 +358,7 @@ function ProductEditor({ product, reload }: EditorProps) {
       return; // the save that follows the upload takes the image with it
     }
     const current = pf.form.getFieldsValue(true) as FormValues;
-    const now = toWire(current);
+    const now = toWire(costOf(current));
     if (!now) {
       return;
     }
@@ -563,6 +577,8 @@ function ProductEditor({ product, reload }: EditorProps) {
           onFinish={saveNow}
         >
           <ProductFields
+            showCost={canCost && pf.values.cost_price !== undefined}
+            costLost={!canCost && pf.values.cost_price !== undefined}
             values={pf.values}
             error={pf.error}
             choices={choices}

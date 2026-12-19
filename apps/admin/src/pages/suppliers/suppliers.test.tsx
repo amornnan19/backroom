@@ -612,7 +612,9 @@ describe("suppliers", () => {
 
       fireEvent.click(form.getByRole("button", { name: "Save" }));
 
-      expect(await screen.findByText("Forbidden.")).toBeInTheDocument();
+      expect(
+        await screen.findByText("You do not have permission to do this."),
+      ).toBeInTheDocument();
       expect(location()).toMatch(/^\/b\/BKK\/suppliers/);
       expect(form.getByLabelText("Name")).toHaveValue("New Supplier");
     });

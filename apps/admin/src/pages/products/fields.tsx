@@ -7,6 +7,7 @@ import {
   Typography,
   type InputProps,
 } from "antd";
+import { useAccess } from "../../access";
 import { Icon, deletePath, plusPath } from "../../icons";
 import type { CategoryChoices } from "./categories";
 import {
@@ -25,6 +26,12 @@ import { ImageField, imageMessages } from "./image-field";
 // (`error`), so each field shows what `validate` and the API said about it.
 
 type Props = {
+  // The cost price field and its hint: absent for a user without
+  // `products:view_cost`.
+  showCost: boolean;
+  // The cost price was lost while the form was open (the permission went):
+  // said once, where the field was.
+  costLost?: boolean;
   values: FormValues;
   error: (path: string) => string | undefined;
   choices: CategoryChoices;
@@ -59,6 +66,8 @@ function SkuInput({ onChange, ...rest }: InputProps) {
 }
 
 export function ProductFields({
+  showCost,
+  costLost = false,
   values,
   error,
   choices,
@@ -66,6 +75,8 @@ export function ProductFields({
   onSessionEnded,
 }: Props) {
   const rows = values.variants.length;
+  // The hint is for someone who can upload; without it the field is read-only.
+  const canUpload = useAccess().can("uploads", "create");
   // Tells a screen reader which field the message is about.
   const invalid = (path: string) =>
     error(path) ? { "aria-invalid": true } : {};
@@ -78,7 +89,11 @@ export function ProductFields({
   return (
     <>
       <Typography.Title level={4}>Details</Typography.Title>
-      <Form.Item label="Image" name="image" extra={imageMessages.hint}>
+      <Form.Item
+        label="Image"
+        name="image"
+        extra={canUpload ? imageMessages.hint : undefined}
+      >
         <ImageField
           message={error("image")}
           onBusyChange={onImageBusyChange}
@@ -119,21 +134,29 @@ export function ProductFields({
           placeholder="0.00"
         />
       </Form.Item>
-      <Form.Item
-        label="Cost price"
-        name="cost_price"
-        required
-        extra="Only visible to staff with permission."
-        {...status("cost_price")}
-      >
-        <Input
-          {...invalid("cost_price")}
-          prefix="฿"
-          inputMode="decimal"
-          autoComplete="off"
-          placeholder="0.00"
+      {showCost ? (
+        <Form.Item
+          label="Cost price"
+          name="cost_price"
+          required
+          extra="Only visible to staff with permission."
+          {...status("cost_price")}
+        >
+          <Input
+            {...invalid("cost_price")}
+            prefix="฿"
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="0.00"
+          />
+        </Form.Item>
+      ) : costLost ? (
+        <Alert
+          type="info"
+          message="You can no longer see or change the cost price; it was left out."
+          style={{ marginBottom: 24 }}
         />
-      </Form.Item>
+      ) : null}
 
       <Typography.Title level={4}>Variants</Typography.Title>
       <Typography.Paragraph type="secondary">

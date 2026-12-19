@@ -13,6 +13,7 @@ import { useNavigate } from "react-router";
 import type { Product, ProductCreate } from "../../api";
 import { failureMessage, isRequestError } from "../../api/errors";
 import type { RequestError } from "../../api/http";
+import { useAccess } from "../../access";
 import { useBranchPath } from "../../branch";
 import { useCategoryChoices } from "./categories";
 import { ProductFields } from "./fields";
@@ -35,8 +36,10 @@ export function ProductCreatePage() {
     ProductCreate
   >();
   const choices = useCategoryChoices();
-  const [initial] = useState(emptyValues);
-  const pf = useProductForm(initial, "create");
+  const { can } = useAccess();
+  const canCost = can("products", "view_cost");
+  const [initial] = useState(() => emptyValues(canCost));
+  const pf = useProductForm(initial, "create", canCost);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string>();
   // The id of the product once it has been created.
@@ -60,7 +63,10 @@ export function ProductCreatePage() {
       return;
     }
     const current = pf.sync();
-    const wire = toWire(current);
+    // Without the permission the key is never sent, whatever the form holds.
+    const wire = toWire(
+      canCost ? current : { ...current, cost_price: undefined },
+    );
     if (!wire) {
       pf.attempt();
       pf.focusFirstError();
@@ -78,7 +84,9 @@ export function ProductCreatePage() {
           category_id: wire.category_id,
           status: wire.status,
           price: wire.price,
-          cost_price: wire.cost_price,
+          ...(wire.cost_price !== undefined
+            ? { cost_price: wire.cost_price }
+            : {}),
           ...(wire.image_upload_id !== null
             ? { image_upload_id: wire.image_upload_id }
             : {}),
@@ -153,6 +161,8 @@ export function ProductCreatePage() {
           onFinish={() => void submit()}
         >
           <ProductFields
+            showCost={canCost && pf.values.cost_price !== undefined}
+            costLost={!canCost && pf.values.cost_price !== undefined}
             values={pf.values}
             error={pf.error}
             choices={choices}

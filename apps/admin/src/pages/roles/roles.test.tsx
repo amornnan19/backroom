@@ -130,7 +130,7 @@ describe("roles", () => {
       renderAt("/b/BKK/roles");
 
       expect(
-        await screen.findByText("You do not have permission to see roles."),
+        await screen.findByText("You do not have permission to see this page."),
       ).toBeInTheDocument();
       expect(screen.queryByRole("table")).toBeNull();
     });

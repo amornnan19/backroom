@@ -27,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/amornnan19/backroom/apps/api/internal/access"
 	"github.com/amornnan19/backroom/apps/api/internal/dbgen"
 	"github.com/amornnan19/backroom/apps/api/internal/httpx"
 	"github.com/amornnan19/backroom/apps/api/internal/listquery"
@@ -53,9 +54,9 @@ var skuPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
 // resource is the allowlist of the list endpoint. Every field here is
 // filterable and sortable only as declared.
 //
-// TODO(#21, #22): cost_price is listed, filterable and sortable for every
-// signed-in staff member until field-level permissions arrive; without
-// products:view_cost it must be left out of this resource.
+// This is the resource of a caller with products:view_cost. A caller without
+// it gets resourceNoCost: cost_price is not a field there, so filtering or
+// sorting on it is the 422 an unknown field gets.
 var resource = listquery.Resource{
 	Fields: map[string]listquery.Field{
 		"sku":           {Column: "p.sku", Type: listquery.Text, Sortable: true},
@@ -72,6 +73,38 @@ var resource = listquery.Resource{
 	IDColumn:    "p.id",
 	AllowPage:   true,
 }
+
+var resourceNoCost = withoutCost(resource)
+
+// withoutCost is r with the cost_price field removed.
+func withoutCost(r listquery.Resource) listquery.Resource {
+	fields := make(map[string]listquery.Field, len(r.Fields))
+	for name, f := range r.Fields {
+		if name != costField {
+			fields[name] = f
+		}
+	}
+	r.Fields = fields
+	return r
+}
+
+// costField is the field that needs permViewCost.
+const (
+	costField    = "cost_price"
+	permViewCost = "products:view_cost"
+)
+
+// canSeeCost reports whether the caller of the request holds
+// products:view_cost (any active branch, read once by the guard). A request
+// that did not pass the global guard holds nothing.
+func canSeeCost(ctx context.Context) bool {
+	held, ok := access.FromContext(ctx)
+	return ok && held.Has(permViewCost)
+}
+
+// refuseCost records the 422 for a body that names cost_price when the caller
+// may not.
+func refuseCost(v *httpx.Validator, field string) { v.Add(field, "is not allowed") }
 
 const listFrom = "products p join categories c on c.id = p.category_id"
 
@@ -133,8 +166,7 @@ func (h *Handler) Register(r *httpx.Router) {
 	route := func(method, path string, access httpx.Access, fn httpx.HandlerFunc) {
 		r.Handle(method, path, access, httpx.Handle(h.log, fn))
 	}
-	// TODO(#23): cost_price is returned to and filterable by every caller of
-	// these routes until the field-level rule (products:view_cost) arrives.
+	// cost_price is a field-level rule: see canSeeCost.
 	route(http.MethodGet, basePath, httpx.Require("products:list"), h.list)
 	route(http.MethodPost, basePath, httpx.Require("products:create"), h.create)
 	// The literal path wins over {id}, so `bulk` is never read as an id.
@@ -164,7 +196,7 @@ type product struct {
 	Name         string      `json:"name"`
 	Status       string      `json:"status"`
 	Price        int64       `json:"price"`
-	CostPrice    int64       `json:"cost_price"`
+	CostPrice    *int64      `json:"cost_price,omitempty"` // nil without products:view_cost: the key is absent
 	Category     categoryRef `json:"category"`
 	Image        *imageRef   `json:"image"`
 	VariantCount int32       `json:"variant_count"`
@@ -186,23 +218,28 @@ type detail struct {
 	Variants []variant `json:"variants"`
 }
 
-func representRow(r listRow) product {
+// representRow shapes a row; the cost price is left out unless showCost.
+func representRow(r listRow, showCost bool) product {
 	var image *imageRef
 	if r.ImageID.Valid {
 		image = &imageRef{ID: r.ImageID.UUID, URL: uploads.ContentURL(r.ImageID.UUID)}
 	}
-	return product{
+	p := product{
 		Image: image,
-		ID:    r.ID, SKU: r.SKU, Name: r.Name, Status: r.Status, Price: r.Price, CostPrice: r.CostPrice,
+		ID:    r.ID, SKU: r.SKU, Name: r.Name, Status: r.Status, Price: r.Price,
 		Category:     categoryRef{ID: r.CategoryID, Name: r.CategoryName},
 		VariantCount: r.VariantCount, Version: r.Version,
 		CreatedAt: r.CreatedAt.UTC(), UpdatedAt: r.UpdatedAt.UTC(),
 	}
+	if showCost {
+		p.CostPrice = &r.CostPrice
+	}
+	return p
 }
 
 // readDetail reads the product and its variants. A missing product is
 // pgx.ErrNoRows, which is the caller's to interpret.
-func readDetail(ctx context.Context, q *dbgen.Queries, id uuid.UUID) (detail, error) {
+func readDetail(ctx context.Context, q *dbgen.Queries, id uuid.UUID, showCost bool) (detail, error) {
 	row, err := q.GetProduct(ctx, id)
 	if err != nil {
 		return detail{}, err
@@ -220,7 +257,7 @@ func readDetail(ctx context.Context, q *dbgen.Queries, id uuid.UUID) (detail, er
 			ID: row.ID, SKU: row.Sku, Name: row.Name, Status: row.Status, Price: row.Price, CostPrice: row.CostPrice,
 			CategoryID: row.CategoryID, CategoryName: row.CategoryName, VariantCount: int32(len(variants)),
 			Version: row.Version, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, ImageID: row.ImageUploadID,
-		}),
+		}, showCost),
 		Variants: variants,
 	}, nil
 }
@@ -239,11 +276,16 @@ func pathID(r *http.Request) (uuid.UUID, error) {
 
 // list answers `GET /products`: a page with a total, or `?ids=` (many mode).
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
-	q, err := listquery.Parse(r.URL.Query(), resource)
+	ctx := r.Context()
+	showCost := canSeeCost(ctx)
+	res := resourceNoCost
+	if showCost {
+		res = resource
+	}
+	q, err := listquery.Parse(r.URL.Query(), res)
 	if err != nil {
 		return err
 	}
-	ctx := r.Context()
 	// Products are global: no base condition.
 	sql, args, err := q.Select(listColumns, listFrom, listquery.Cond{})
 	if err != nil {
@@ -259,7 +301,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	}
 	data := make([]product, len(found))
 	for i, row := range found {
-		data[i] = representRow(row)
+		data[i] = representRow(row, showCost)
 	}
 	if q.Mode == listquery.ModeMany {
 		httpx.WriteMany(w, data)
@@ -282,7 +324,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	d, err := readDetail(r.Context(), dbgen.New(h.pool), id)
+	d, err := readDetail(r.Context(), dbgen.New(h.pool), id, canSeeCost(r.Context()))
 	if err != nil {
 		return err // pgx.ErrNoRows is the 404
 	}
@@ -313,7 +355,9 @@ type createBody struct {
 	CategoryID string  `json:"category_id"`
 	Status     *string `json:"status"`
 	Price      *int64  `json:"price"`
-	CostPrice  *int64  `json:"cost_price"`
+	// CostPrice null and absent both mean 0; without products:view_cost the
+	// key may not be present at all.
+	CostPrice optional[int64] `json:"cost_price"`
 	// ImageUploadID is optional; null and absent both mean no image.
 	ImageUploadID *string        `json:"image_upload_id"`
 	Variants      []variantInput `json:"variants"`
@@ -332,7 +376,7 @@ type cleanProduct struct {
 
 // cleanCreate validates a create body, recording what is wrong on v under the
 // field names of the single route.
-func cleanCreate(v *httpx.Validator, body createBody) cleanProduct {
+func cleanCreate(v *httpx.Validator, body createBody, canCost bool) cleanProduct {
 	var c cleanProduct
 	c.sku = checkSKU(v, "sku", body.SKU)
 	c.name = checkName(v, "name", body.Name)
@@ -346,8 +390,12 @@ func cleanCreate(v *httpx.Validator, body createBody) cleanProduct {
 	} else {
 		c.price = checkMoney(v, "price", *body.Price)
 	}
-	if body.CostPrice != nil {
-		c.cost = checkMoney(v, "cost_price", *body.CostPrice)
+	switch {
+	case !body.CostPrice.set:
+	case !canCost:
+		refuseCost(v, costField)
+	case !body.CostPrice.null:
+		c.cost = checkMoney(v, costField, body.CostPrice.value)
 	}
 	if body.ImageUploadID != nil {
 		c.image = checkImage(v, *body.ImageUploadID)
@@ -365,7 +413,9 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	v := httpx.NewValidator()
-	c := cleanCreate(v, body)
+	ctx := r.Context()
+	showCost := canSeeCost(ctx)
+	c := cleanCreate(v, body, showCost)
 	if err := v.Err(); err != nil {
 		return err
 	}
@@ -374,7 +424,6 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return httpx.Internal(err)
 	}
-	ctx := r.Context()
 	var out detail
 	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
@@ -396,7 +445,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		var err error
-		out, err = readDetail(ctx, q, id)
+		out, err = readDetail(ctx, q, id, showCost)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return httpx.Internal(err)
 		}
@@ -447,6 +496,7 @@ type updateBody struct {
 // of the product decides first; the variant rows are written only after it
 // succeeded, and everything is one transaction.
 func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
+	showCost := canSeeCost(r.Context())
 	id, err := pathID(r)
 	if err != nil {
 		return err
@@ -500,10 +550,13 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	if body.CostPrice.set {
-		if body.CostPrice.null {
-			v.Add("cost_price", "is required")
-		} else {
-			params.CostPrice = pgtype.Int8{Int64: checkMoney(v, "cost_price", body.CostPrice.value), Valid: true}
+		switch {
+		case !showCost:
+			refuseCost(v, costField)
+		case body.CostPrice.null:
+			v.Add(costField, "is required")
+		default:
+			params.CostPrice = pgtype.Int8{Int64: checkMoney(v, costField, body.CostPrice.value), Valid: true}
 		}
 	}
 	if body.ImageUploadID.set {
@@ -553,7 +606,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 				return httpx.Validation(map[string][]string{"price": {msgNegativePrice}})
 			}
 		}
-		out, err = readDetail(ctx, q, id)
+		out, err = readDetail(ctx, q, id, showCost)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return httpx.Internal(err)
 		}
@@ -659,6 +712,7 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ctx := r.Context()
+	showCost := canSeeCost(ctx)
 	var out detail
 	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
@@ -669,7 +723,7 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) error {
 		if status != "draft" {
 			return httpx.Conflict("only draft products can be deleted")
 		}
-		out, err = readDetail(ctx, q, id)
+		out, err = readDetail(ctx, q, id, showCost)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return httpx.Internal(err)
 		}

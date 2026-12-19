@@ -45,6 +45,7 @@ import {
   unreachableText,
 } from "../../api/errors";
 import type { RequestError } from "../../api/http";
+import { useAccess } from "../../access";
 import { useBranchPath } from "../../branch";
 import {
   deletePath,
@@ -230,6 +231,13 @@ export function ProductListPage() {
   const invalidate = useInvalidate();
   const navigate = useNavigate();
   const branchPath = useBranchPath();
+  // What the user may do to a product: a control they may not use is absent.
+  const { can } = useAccess();
+  const canCreate = can("products", "create");
+  const canEdit = can("products", "edit");
+  const canDelete = can("products", "delete");
+  // The selection is for the bulk actions: without any, there is none.
+  const canSelect = canEdit || canDelete;
   const screens = Grid.useBreakpoint();
   const phone = screens.sm === false;
   const choices = useCategoryChoices();
@@ -436,6 +444,11 @@ export function ProductListPage() {
   const [chosenFor, setChosenFor] = useState(filterKey);
   if (filterKey !== chosenFor) {
     setChosenFor(filterKey);
+    setChosen({});
+  }
+  // The user lost every bulk action: nothing stays selected behind the bar
+  // that is gone.
+  if (!canSelect && chosenList.length > 0) {
     setChosen({});
   }
   const [busy, setBusy] = useState<BulkAction>();
@@ -888,6 +901,15 @@ export function ProductListPage() {
   const editTo = (product: ProductListItem) =>
     branchPath(`/products/${product.id}/edit`);
 
+  // The name leads to the edit page only for a user who may edit.
+  function nameLink(product: ProductListItem) {
+    return canEdit ? (
+      <Link to={editTo(product)}>{product.name}</Link>
+    ) : (
+      product.name
+    );
+  }
+
   function nameCell(product: ProductListItem) {
     return (
       <span className="backroom-name-cell">
@@ -903,7 +925,7 @@ export function ProductListPage() {
               </Typography.Text>
             </>
           ) : (
-            <Link to={editTo(product)}>{product.name}</Link>
+            nameLink(product)
           )}
         </span>
       </span>
@@ -917,7 +939,7 @@ export function ProductListPage() {
   // At 576 px and wider the box is always there; on a phone it is only there
   // while something is selected.
   const bar =
-    selectedCount > 0 || !phone ? (
+    canSelect && (selectedCount > 0 || !phone) ? (
       <BulkBar
         selected={selectedCount}
         phone={phone}
@@ -929,6 +951,8 @@ export function ProductListPage() {
         }
         busy={busy}
         deleting={bulk?.phase}
+        canEdit={canEdit}
+        canDelete={canDelete}
         onPrice={() => {
           setPriceFailure(undefined);
           setPriceOpen(true);
@@ -960,7 +984,7 @@ export function ProductListPage() {
         <Typography.Title level={2} style={{ margin: 0 }}>
           Products
         </Typography.Title>
-        {emptyDatabase ? null : (
+        {emptyDatabase || !canCreate ? null : (
           <Button
             type="primary"
             className={phone ? "backroom-touch" : ""}
@@ -1102,12 +1126,14 @@ export function ProductListPage() {
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description="No products yet."
         >
-          <Button
-            type="primary"
-            onClick={() => navigate(branchPath("/products/new"))}
-          >
-            New product
-          </Button>
+          {canCreate ? (
+            <Button
+              type="primary"
+              onClick={() => navigate(branchPath("/products/new"))}
+            >
+              New product
+            </Button>
+          ) : null}
         </Empty>
       ) : !showList ? null : phone ? (
         <Spin spinning={tableQuery.isFetching}>
@@ -1126,15 +1152,17 @@ export function ProductListPage() {
                     }
                     title={
                       <span className="backroom-card-title">
-                        <Checkbox
-                          className="backroom-select"
-                          aria-label={`Select ${product.name}`}
-                          checked={chosen[product.id] !== undefined}
-                          disabled={locked(product.id)}
-                          onChange={(event) =>
-                            toggle(product, event.target.checked)
-                          }
-                        />
+                        {canSelect ? (
+                          <Checkbox
+                            className="backroom-select"
+                            aria-label={`Select ${product.name}`}
+                            checked={chosen[product.id] !== undefined}
+                            disabled={locked(product.id)}
+                            onChange={(event) =>
+                              toggle(product, event.target.checked)
+                            }
+                          />
+                        ) : null}
                         {nameCell(product)}
                         <StatusTag status={product.status} />
                       </span>
@@ -1163,15 +1191,17 @@ export function ProductListPage() {
                         undoOrWait(product)
                       ) : (
                         <>
-                          <LinkButton
-                            to={editTo(product)}
-                            className="backroom-touch"
-                            aria-label={`Edit ${product.name}`}
-                            icon={<Icon path={editPath} outline />}
-                          >
-                            Edit
-                          </LinkButton>
-                          {product.status === "draft" ? (
+                          {canEdit ? (
+                            <LinkButton
+                              to={editTo(product)}
+                              className="backroom-touch"
+                              aria-label={`Edit ${product.name}`}
+                              icon={<Icon path={editPath} outline />}
+                            >
+                              Edit
+                            </LinkButton>
+                          ) : null}
+                          {canDelete && product.status === "draft" ? (
                             <Button
                               danger
                               disabled={deletePaused}
@@ -1232,17 +1262,21 @@ export function ProductListPage() {
             rowClassName={(product) =>
               isDeleting(product.id) ? "backroom-pending" : ""
             }
-            rowSelection={{
-              type: "checkbox",
-              selectedRowKeys: Object.keys(chosen),
-              preserveSelectedRowKeys: true,
-              onChange: pick,
-              getCheckboxProps: (product) =>
-                ({
-                  disabled: locked(product.id),
-                  "aria-label": `Select ${product.name}`,
-                }) as { disabled: boolean },
-            }}
+            {...(canSelect
+              ? {
+                  rowSelection: {
+                    type: "checkbox" as const,
+                    selectedRowKeys: Object.keys(chosen),
+                    preserveSelectedRowKeys: true,
+                    onChange: pick,
+                    getCheckboxProps: (product: ProductListItem) =>
+                      ({
+                        disabled: locked(product.id),
+                        "aria-label": `Select ${product.name}`,
+                      }) as { disabled: boolean },
+                  },
+                }
+              : {})}
             // Rows stay while the next page loads; the table shows its own
             // loading state instead of being replaced.
             loading={tableQuery.isFetching}
@@ -1315,45 +1349,50 @@ export function ProductListPage() {
               )}
               {...sortColumn("updated_at")}
             />
-            <Table.Column<ProductListItem>
-              title="Actions"
-              key="actions"
-              width={104}
-              className="backroom-actions"
-              render={(_, product) =>
-                isDeleting(product.id) ? (
-                  undoOrWait(product)
-                ) : (
-                  <Space size={4}>
-                    <LinkButton
-                      to={editTo(product)}
-                      type="text"
-                      aria-label={`Edit ${product.name}`}
-                      title="Edit"
-                      icon={<Icon path={editPath} outline />}
-                    />
-                    {product.status !== "draft" ? null : deletePaused ? (
-                      // Text, not only a label: it is what a touch user reads.
-                      <Typography.Text
-                        type="secondary"
-                        className="backroom-delete-paused"
-                      >
-                        Delete paused
-                      </Typography.Text>
-                    ) : (
-                      <Button
-                        type="text"
-                        danger
-                        aria-label={`Delete ${product.name}`}
-                        title="Delete"
-                        icon={<Icon path={deletePath} outline />}
-                        onClick={() => remove(product)}
-                      />
-                    )}
-                  </Space>
-                )
-              }
-            />
+            {canEdit || canDelete ? (
+              <Table.Column<ProductListItem>
+                title="Actions"
+                key="actions"
+                width={104}
+                className="backroom-actions"
+                render={(_, product) =>
+                  isDeleting(product.id) ? (
+                    undoOrWait(product)
+                  ) : (
+                    <Space size={4}>
+                      {canEdit ? (
+                        <LinkButton
+                          to={editTo(product)}
+                          type="text"
+                          aria-label={`Edit ${product.name}`}
+                          title="Edit"
+                          icon={<Icon path={editPath} outline />}
+                        />
+                      ) : null}
+                      {!canDelete ||
+                      product.status !== "draft" ? null : deletePaused ? (
+                        // Text, not only a label: it is what a touch user reads.
+                        <Typography.Text
+                          type="secondary"
+                          className="backroom-delete-paused"
+                        >
+                          Delete paused
+                        </Typography.Text>
+                      ) : (
+                        <Button
+                          type="text"
+                          danger
+                          aria-label={`Delete ${product.name}`}
+                          title="Delete"
+                          icon={<Icon path={deletePath} outline />}
+                          onClick={() => remove(product)}
+                        />
+                      )}
+                    </Space>
+                  )
+                }
+              />
+            ) : null}
           </Table>
         </div>
       )}

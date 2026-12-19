@@ -307,8 +307,17 @@ does not hold, and no change may leave nobody with both `roles:edit` and
 /roles/{id}` and assigned per branch with `PUT/DELETE
 /staff/{staffId}/branches/{branchId}` (`staff:edit` in that branch).
 Field-level rules are applied by the API too:
-without `products:view_cost`, `cost_price` is absent from every response and
-rejected on write.
+without `products:view_cost` (held in any active branch), `cost_price` is
+absent (the key is not there, not `null` or `0`) from every response that
+carries a product, cannot be filtered or sorted on (422, like an unknown
+field), and a write whose body contains the key at all is refused with 422
+`cost_price: ["is not allowed"]`, nothing written; with the key absent, create
+stores 0 and update leaves the value. An export must apply the same rule.
+
+The admin hides what the user may not use: a sider item needs `list` on its
+resource, a page needs the action of its route, and a button, a menu item or a
+field is absent (not disabled) without its action. The API stays the
+authority: a 403 `forbidden` makes the SPA read its permissions again.
 
 ## 6. Screens
 

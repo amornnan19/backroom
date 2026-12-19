@@ -761,7 +761,7 @@ describe("categories", () => {
       fireEvent.click(form.getByRole("button", { name: "Save" }));
 
       await notice("Could not rename category");
-      await notice("Forbidden.");
+      await notice("You do not have permission to do this.");
       await dialogCloses("Rename category");
       await waitFor(() => expect(order()).toEqual(original));
     });
@@ -968,7 +968,7 @@ describe("categories", () => {
       await choose("Bottoms", "Move up");
 
       await notice("Could not move category");
-      await notice("Forbidden.");
+      await notice("You do not have permission to do this.");
       expect(order()).toEqual(original);
     });
 

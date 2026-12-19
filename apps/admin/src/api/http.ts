@@ -54,6 +54,15 @@ export function getActiveBranch(): string | undefined {
   return activeBranch;
 }
 
+// Told when a response says the caller may not do what they asked (403
+// `forbidden`, or a 422 whose field message is `is not allowed`): their role may have changed while the page was open.
+// `auth-provider.ts` reads the permissions again.
+let forbiddenListener: (() => void) | undefined;
+
+export function onForbidden(listener: (() => void) | undefined) {
+  forbiddenListener = listener;
+}
+
 function parseApiError(value: unknown): ApiError | undefined {
   if (typeof value !== "object" || value === null) {
     return undefined;
@@ -222,7 +231,20 @@ async function send<T>(
   }
 
   if (!response.ok) {
-    throw await toError(response);
+    const error = await toError(response);
+    if (
+      (error.statusCode === 403 && error.message === "forbidden") ||
+      // A field the caller may not write (`cost_price` without
+      // `products:view_cost`): the same sign that a role has changed.
+      (error.statusCode === 422 &&
+        Object.values(error.errors ?? {}).some(
+          (messages) =>
+            Array.isArray(messages) && messages.includes("is not allowed"),
+        ))
+    ) {
+      forbiddenListener?.();
+    }
+    throw error;
   }
   if (response.status === 204) {
     return undefined as T;

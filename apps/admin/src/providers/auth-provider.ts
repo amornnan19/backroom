@@ -11,11 +11,13 @@ import {
 } from "../api/errors";
 import {
   clearCsrfToken,
+  onForbidden,
   setActiveBranch,
   setCsrfToken,
   type RequestError,
 } from "../api/http";
 import type { Me, UpdateMeRequest } from "../api";
+import { permissionsRoot } from "./access-control";
 
 // Session state kept in memory: the identity returned by `GET /me`, and the
 // request that is fetching it. The CSRF token lives in `api/http.ts`.
@@ -49,9 +51,19 @@ export function registerDataCache(client: QueryClient | undefined) {
 // session at once; and the next user must not see this user's rows. The same
 // goes for the rows of the branch that was left: a request still on its way is
 // cancelled first, so its answer is not written under the new branch's keys.
-export function dropCachedData() {
+//
+// The permissions of the branches go with it, except those of `keepBranch`
+// (the one a page is about to show, whose query may already be running).
+export function dropCachedData(keepBranch?: string) {
   void dataCache?.cancelQueries({ queryKey: ["data"] });
   dataCache?.removeQueries({ queryKey: ["data"] });
+  const other = (query: { queryKey: readonly unknown[] }) =>
+    query.queryKey[1] !== keepBranch;
+  void dataCache?.cancelQueries({
+    queryKey: permissionsRoot,
+    predicate: other,
+  });
+  dataCache?.removeQueries({ queryKey: permissionsRoot, predicate: other });
   cacheBranch = undefined;
 }
 
@@ -63,7 +75,7 @@ let cacheBranch: string | undefined;
 // already holds this branch's rows (or none).
 export function adoptCache(branchId: string) {
   if (cacheBranch !== branchId) {
-    dropCachedData();
+    dropCachedData(branchId);
     cacheBranch = branchId;
   }
 }
@@ -75,9 +87,29 @@ export function adoptCache(branchId: string) {
 // starts.
 let branchRechecked = false;
 
+// The same for the permissions: a 403 `forbidden` means a role may have
+// changed while the page was open, so they are read again, once per page view.
+let permissionsRechecked = false;
+
 export function allowBranchRecheck() {
   branchRechecked = false;
+  permissionsRechecked = false;
 }
+
+function recheckPermissions() {
+  if (permissionsRechecked) {
+    return;
+  }
+  permissionsRechecked = true;
+  // After the response that said so has been handled: a read that is itself
+  // the one being refused is still in flight now, and invalidating a query
+  // that is fetching for the first time starts nothing.
+  setTimeout(() => {
+    void dataCache?.invalidateQueries({ queryKey: permissionsRoot });
+  }, 0);
+}
+
+onForbidden(recheckPermissions);
 
 function recheckBranches() {
   if (branchRechecked) {
@@ -319,7 +351,8 @@ export const authProvider = {
     return identity ?? loadMe();
   },
 
-  // Permissions depend on the active branch, which arrives with issues #20-#22.
+  // Refine's own permissions call is not used: `accessControlProvider` and
+  // `useAccess` answer from `GET /auth/permissions`.
   async getPermissions() {
     return null;
   },

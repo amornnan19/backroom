@@ -492,6 +492,16 @@ export function seedRoles(): Role[] {
   ];
 }
 
+// The permissions of one of the seeded roles, by name (`owner`, `manager`,
+// `cashier`).
+export function permissionsOf(name: "owner" | "manager" | "cashier"): string[] {
+  const found = seedRoles().find((row) => row.name === name);
+  if (!found) {
+    throw new Error(`no seeded role ${name}`);
+  }
+  return found.permissions;
+}
+
 export function installFakeApi({ signedIn = false } = {}) {
   const state = {
     signedIn,
@@ -509,6 +519,8 @@ export function installFakeApi({ signedIn = false } = {}) {
     // What the signed-in user holds over global data (`global_permissions`):
     // the only permissions they can add to a role.
     held: [...allPermissions],
+    // What the role in one branch (by id) holds, where it is not `held`.
+    heldByBranch: {} as Record<string, string[]>,
     // The uploads the API holds, by id.
     uploads: new Map<string, { mime: string; size: number }>(),
   };
@@ -729,11 +741,13 @@ export function installFakeApi({ signedIn = false } = {}) {
       if (!state.signedIn) {
         return apiError(401, "unauthorized");
       }
+      const branchId = call.headers.get("X-Branch-Id") ?? "";
       return json(200, {
         data: {
-          branch_id: call.headers.get("X-Branch-Id"),
+          branch_id: branchId,
           role: "owner",
-          permissions: [...state.held].sort(),
+          // The role in the branch asked for, else what is held everywhere.
+          permissions: [...(state.heldByBranch[branchId] ?? state.held)].sort(),
           global_permissions: [...state.held].sort(),
         },
       });
@@ -1336,6 +1350,23 @@ export function installFakeApi({ signedIn = false } = {}) {
   // The bulk routes of the products (apps/api/internal/products/bulk.go): at
   // most 500 entries, all-or-nothing, errors keyed by position (`items.<i>.<f>`,
   // `ids.<i>`), the same rules as the single routes, and no version.
+  // As the API: without `products:view_cost` the key is absent from every
+  // product, and a body that has the key is refused.
+  const mayCost = () => state.held.includes("products:view_cost");
+  const withoutCost = (row: Product): Product => {
+    if (mayCost()) {
+      return row;
+    }
+    const rest = { ...row };
+    delete rest.cost_price;
+    return rest;
+  };
+  const refuseCost = (errors: Record<string, string[]>, path: string) => {
+    if (!mayCost()) {
+      errors[path] = ["is not allowed"];
+    }
+  };
+
   const bulkApi = async (call: Call): Promise<Response> => {
     const body = (call.body ?? {}) as Record<string, unknown>;
     const refuse = (errors: Record<string, string[]>) =>
@@ -1351,17 +1382,18 @@ export function installFakeApi({ signedIn = false } = {}) {
         ? refuse({ [key]: ["must have at most 500 items"] })
         : given;
     };
-    const present = (row: Product): Product => ({
-      ...row,
-      category: {
-        id: row.category.id,
-        name:
-          state.categories.find((item) => item.id === row.category.id)?.name ??
-          "",
-      },
-      variant_count: row.variants.length,
-      variants: [...row.variants].sort((a, b) => a.sku.localeCompare(b.sku)),
-    });
+    const present = (row: Product): Product =>
+      withoutCost({
+        ...row,
+        category: {
+          id: row.category.id,
+          name:
+            state.categories.find((item) => item.id === row.category.id)
+              ?.name ?? "",
+        },
+        variant_count: row.variants.length,
+        variants: [...row.variants].sort((a, b) => a.sku.localeCompare(b.sku)),
+      });
 
     if (call.method === "POST") {
       const items = list("items");
@@ -1556,13 +1588,14 @@ export function installFakeApi({ signedIn = false } = {}) {
     const categoryName = (categoryId: string) =>
       state.categories.find((row) => row.id === categoryId)?.name ?? "";
     // A product as the API writes it, with its category's name.
-    const present = (row: Product): Product => ({
-      ...row,
-      image: row.image,
-      category: { id: row.category.id, name: categoryName(row.category.id) },
-      variant_count: row.variants.length,
-      variants: [...row.variants].sort((a, b) => a.sku.localeCompare(b.sku)),
-    });
+    const present = (row: Product): Product =>
+      withoutCost({
+        ...row,
+        image: row.image,
+        category: { id: row.category.id, name: categoryName(row.category.id) },
+        variant_count: row.variants.length,
+        variants: [...row.variants].sort((a, b) => a.sku.localeCompare(b.sku)),
+      });
     const listItem = (row: Product): ProductListItem => {
       const rest: Partial<Product> = present(row);
       delete rest.variants;
@@ -1858,6 +1891,9 @@ export function installFakeApi({ signedIn = false } = {}) {
       }
       const price = moneyOf(body["price"], "price", errors);
       const cost = moneyOf(body["cost_price"] ?? 0, "cost_price", errors);
+      if ("cost_price" in body) {
+        refuseCost(errors, "cost_price");
+      }
       const items = itemsOf(body["variants"], errors, false);
       const image = imageOf(body["image_upload_id"], errors);
       if (
@@ -1952,8 +1988,11 @@ export function installFakeApi({ signedIn = false } = {}) {
           changes.status = body["status"] as Product["status"];
         }
       }
+      if ("cost_price" in body) {
+        refuseCost(errors, "cost_price");
+      }
       for (const field of ["price", "cost_price"] as const) {
-        if (field in body) {
+        if (field in body && !errors[field]) {
           if (typeof body[field] !== "number") {
             errors[field] = ["is required"];
           } else {

@@ -10,11 +10,16 @@ import routerProvider, {
 } from "@refinedev/react-router";
 import { keepPreviousData, QueryClient } from "@tanstack/react-query";
 import { App as AntdApp, ConfigProvider } from "antd";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { BrowserRouter, Outlet, Route, Routes } from "react-router";
 import "@ant-design/v5-patch-for-react-19";
 import "@refinedev/antd/dist/reset.css";
-import { RequireAuth, RequireGuest } from "./guards";
+import {
+  Landing,
+  RequireAuth,
+  RequireGuest,
+  RequirePermission,
+} from "./guards";
 import { Header, Sider } from "./layout";
 import { DashboardPage } from "./pages/dashboard";
 import { ForgotPasswordPage } from "./pages/auth/forgot-password";
@@ -39,6 +44,7 @@ import { RoleEditPage } from "./pages/roles/edit";
 import { RoleListPage } from "./pages/roles/list";
 import { StockListPage } from "./pages/stock/list";
 import { SupplierListPage } from "./pages/suppliers/list";
+import { createAccessControlProvider } from "./providers/access-control";
 import { authProvider, registerDataCache } from "./providers/auth-provider";
 import {
   createCursorDataProvider,
@@ -65,6 +71,26 @@ function createQueryClient() {
   });
 }
 
+// A page of a branch, shown only to a user who holds `action` on `resource`.
+// A form page passes `keep`: what the user can no longer do when the
+// permission goes while the form is open (see `RequirePermission`).
+function guard(
+  resource: string,
+  action: string,
+  page: ReactNode,
+  keep?: string,
+) {
+  return (
+    <RequirePermission
+      resource={resource}
+      action={action}
+      {...(keep ? { keep } : {})}
+    >
+      {page}
+    </RequirePermission>
+  );
+}
+
 const legacyPaths = [
   "/",
   "/categories",
@@ -77,6 +103,10 @@ const legacyPaths = [
 
 export default function App() {
   const [queryClient] = useState(createQueryClient);
+  // Created once with the client, which it reads permissions through.
+  const [accessControlProvider] = useState(() =>
+    createAccessControlProvider(queryClient),
+  );
   useEffect(() => {
     registerDataCache(queryClient);
     return () => registerDataCache(undefined);
@@ -94,6 +124,7 @@ export default function App() {
           <Refine
             routerProvider={routerProvider}
             authProvider={authProvider}
+            accessControlProvider={accessControlProvider}
             dataProvider={dataProvider}
             notificationProvider={useNotificationProvider}
             resources={[
@@ -151,19 +182,70 @@ export default function App() {
                 }
               >
                 <Route path="/b/:branch" element={<BranchGate />}>
-                  <Route index element={<DashboardPage />} />
-                  <Route path="categories" element={<CategoriesPage />} />
-                  <Route path="products" element={<ProductListPage />} />
-                  <Route path="products/new" element={<ProductCreatePage />} />
+                  <Route
+                    index
+                    element={
+                      <Landing>
+                        <DashboardPage />
+                      </Landing>
+                    }
+                  />
+                  <Route
+                    path="categories"
+                    element={guard("categories", "list", <CategoriesPage />)}
+                  />
+                  <Route
+                    path="products"
+                    element={guard("products", "list", <ProductListPage />)}
+                  />
+                  <Route
+                    path="products/new"
+                    element={guard(
+                      "products",
+                      "create",
+                      <ProductCreatePage />,
+                      "create products",
+                    )}
+                  />
                   <Route
                     path="products/:id/edit"
-                    element={<ProductEditPage />}
+                    element={guard(
+                      "products",
+                      "edit",
+                      <ProductEditPage />,
+                      "edit this product",
+                    )}
                   />
-                  <Route path="stock" element={<StockListPage />} />
-                  <Route path="suppliers" element={<SupplierListPage />} />
-                  <Route path="roles" element={<RoleListPage />} />
-                  <Route path="roles/new" element={<RoleCreatePage />} />
-                  <Route path="roles/:id/edit" element={<RoleEditPage />} />
+                  <Route
+                    path="stock"
+                    element={guard("stock-levels", "list", <StockListPage />)}
+                  />
+                  <Route
+                    path="suppliers"
+                    element={guard("suppliers", "list", <SupplierListPage />)}
+                  />
+                  <Route
+                    path="roles"
+                    element={guard("roles", "list", <RoleListPage />)}
+                  />
+                  <Route
+                    path="roles/new"
+                    element={guard(
+                      "roles",
+                      "create",
+                      <RoleCreatePage />,
+                      "create roles",
+                    )}
+                  />
+                  <Route
+                    path="roles/:id/edit"
+                    element={guard(
+                      "roles",
+                      "edit",
+                      <RoleEditPage />,
+                      "edit this role",
+                    )}
+                  />
                   <Route path="*" element={<ErrorComponent />} />
                 </Route>
                 <Route

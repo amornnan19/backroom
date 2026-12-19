@@ -750,7 +750,9 @@ describe("edit product", () => {
       type(box("Name"), "Nope");
       await quiet();
 
-      expect(await screen.findByText("Forbidden.")).toBeInTheDocument();
+      expect(
+        await screen.findByText("You do not have permission to do this."),
+      ).toBeInTheDocument();
       expect(state()).toContain("Could not save");
     });
 

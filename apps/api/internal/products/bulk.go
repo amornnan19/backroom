@@ -89,7 +89,7 @@ func addUnder(v *httpx.Validator, prefix string, fields map[string][]string) {
 
 // readMany reads the products and their variants in two statements and
 // returns them in the order of ids.
-func readMany(ctx context.Context, q *dbgen.Queries, ids []uuid.UUID) ([]detail, error) {
+func readMany(ctx context.Context, q *dbgen.Queries, ids []uuid.UUID, showCost bool) ([]detail, error) {
 	rows, err := q.GetProductsByIDs(ctx, ids)
 	if err != nil {
 		return nil, httpx.Internal(err)
@@ -121,7 +121,7 @@ func readMany(ctx context.Context, q *dbgen.Queries, ids []uuid.UUID) ([]detail,
 				ID: row.ID, SKU: row.Sku, Name: row.Name, Status: row.Status, Price: row.Price, CostPrice: row.CostPrice,
 				CategoryID: row.CategoryID, CategoryName: row.CategoryName, VariantCount: int32(len(vs)),
 				Version: row.Version, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, ImageID: row.ImageUploadID,
-			}),
+			}, showCost),
 			Variants: vs,
 		}
 	}
@@ -177,6 +177,7 @@ type bulkCreateBody struct {
 // savepoint so that every entry the database refuses (a taken SKU, a missing
 // category or image) is found and reported, not only the first.
 func (h *Handler) bulkCreate(w http.ResponseWriter, r *http.Request) error {
+	showCost := canSeeCost(r.Context())
 	var body bulkCreateBody
 	if err := h.readBulk(w, r, &body); err != nil {
 		return err
@@ -190,7 +191,7 @@ func (h *Handler) bulkCreate(w http.ResponseWriter, r *http.Request) error {
 	variantSKUs := map[string]int{} // SKU to the item that holds it
 	for i, in := range body.Items {
 		iv := httpx.NewValidator()
-		items[i] = cleanCreate(iv, in)
+		items[i] = cleanCreate(iv, in, showCost)
 		addUnder(v, indexKey("items", i), fieldsOf(iv.Err()))
 		if sku := items[i].sku; sku != "" {
 			if productSKUs[sku] {
@@ -243,7 +244,7 @@ func (h *Handler) bulkCreate(w http.ResponseWriter, r *http.Request) error {
 			return httpx.Validation(refused)
 		}
 		var err error
-		out, err = readMany(ctx, dbgen.New(tx), ids)
+		out, err = readMany(ctx, dbgen.New(tx), ids, showCost)
 		return err
 	})
 	if err != nil {
@@ -360,6 +361,7 @@ func parsePercent(v *httpx.Validator, raw json.RawMessage) (int64, bool) {
 // product. No version is sent; every listed product's version moves on, a
 // product whose values do not change included.
 func (h *Handler) bulkUpdate(w http.ResponseWriter, r *http.Request) error {
+	showCost := canSeeCost(r.Context())
 	var body bulkUpdateBody
 	if err := h.readBulk(w, r, &body); err != nil {
 		return err
@@ -448,7 +450,7 @@ func (h *Handler) bulkUpdate(w http.ResponseWriter, r *http.Request) error {
 		}); err != nil {
 			return err
 		}
-		out, err = readMany(ctx, q, ids)
+		out, err = readMany(ctx, q, ids, showCost)
 		return err
 	})
 	if err != nil {
@@ -467,6 +469,7 @@ type bulkDeleteBody struct {
 // restrict violation of the variants' keys; the refusals of every entry are
 // collected, then the whole transaction is rolled back if there is any.
 func (h *Handler) bulkDelete(w http.ResponseWriter, r *http.Request) error {
+	showCost := canSeeCost(r.Context())
 	var body bulkDeleteBody
 	if err := h.readBulk(w, r, &body); err != nil {
 		return err
@@ -510,7 +513,7 @@ func (h *Handler) bulkDelete(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		// The response shows the products as they were before the delete.
-		before, err := readMany(ctx, q, drafts)
+		before, err := readMany(ctx, q, drafts, showCost)
 		if err != nil {
 			return err
 		}

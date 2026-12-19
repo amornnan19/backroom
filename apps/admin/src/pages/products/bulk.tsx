@@ -106,6 +106,10 @@ type BarProps = {
   busy: BulkAction | undefined;
   // While a bulk delete is pending: can it still be undone?
   deleting: "undo" | "sending" | undefined;
+  // What the user may do: Change price and Archive need `edit`, Delete needs
+  // `delete`; an action they may not do is absent.
+  canEdit: boolean;
+  canDelete: boolean;
   onPrice: () => void;
   onArchive: () => void;
   onDelete: () => void;
@@ -161,6 +165,8 @@ export function BulkBar({
   selectedDeleting,
   busy,
   deleting,
+  canEdit,
+  canDelete,
   onPrice,
   onArchive,
   onDelete,
@@ -210,38 +216,44 @@ export function BulkBar({
         </span>
       ) : (
         <>
-          <Action
-            label="Change price"
-            reason={changeReason}
-            loading={busy === "price"}
-            disabled={waiting || changeBlocked}
-            phone={phone}
-            onClick={onPrice}
-          />
-          <Action
-            label="Archive"
-            reason={changeReason}
-            loading={busy === "archive"}
-            disabled={waiting || changeBlocked}
-            phone={phone}
-            onClick={onArchive}
-          />
-          <Action
-            label="Delete"
-            danger
-            reason={
-              limit ??
-              (hasNonDraft
-                ? "Only drafts can be deleted"
-                : rowDeleting
-                  ? "Another delete is pending"
-                  : undefined)
-            }
-            loading={false}
-            disabled={waiting || tooMany || hasNonDraft || rowDeleting}
-            phone={phone}
-            onClick={onDelete}
-          />
+          {canEdit ? (
+            <>
+              <Action
+                label="Change price"
+                reason={changeReason}
+                loading={busy === "price"}
+                disabled={waiting || changeBlocked}
+                phone={phone}
+                onClick={onPrice}
+              />
+              <Action
+                label="Archive"
+                reason={changeReason}
+                loading={busy === "archive"}
+                disabled={waiting || changeBlocked}
+                phone={phone}
+                onClick={onArchive}
+              />
+            </>
+          ) : null}
+          {canDelete ? (
+            <Action
+              label="Delete"
+              danger
+              reason={
+                limit ??
+                (hasNonDraft
+                  ? "Only drafts can be deleted"
+                  : rowDeleting
+                    ? "Another delete is pending"
+                    : undefined)
+              }
+              loading={false}
+              disabled={waiting || tooMany || hasNonDraft || rowDeleting}
+              phone={phone}
+              onClick={onDelete}
+            />
+          ) : null}
           <Button
             type="link"
             className={phone ? "backroom-touch" : ""}
