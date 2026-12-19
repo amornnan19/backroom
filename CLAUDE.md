@@ -36,6 +36,10 @@ repeat. The repository is public: no real credentials or personal data, and
   `listquery.SelectScoped` / `CountScoped`, and its record lookups take
   `(id, branch_id)` so another branch's record is a 404. Unknown, inactive and
   unassigned branches give the same 403.
+- A new branch resource is named in `tenant.Resources` and gets a fixture in
+  `internal/contract/isolation_fixtures_test.go`; the isolation suite then
+  covers every route of it (another branch's record is a 404, a list never
+  returns one) without being edited.
 - `internal/tenant/queries_test.go` refuses a query on a table in
   `tenant.Tables` without a branch predicate on that table. A query it calls
   too complex is rewritten or added to its `exempt` map with a reason; the
