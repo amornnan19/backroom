@@ -62,6 +62,12 @@ repeat. The repository is public: no real credentials or personal data, and
   plan where physical order differs from id order, or it proves nothing.
 - A bulk request is one transaction, at most 500 items, and reports every
   refused entry by position (`items.<i>.<field>`, `ids.<i>`).
+- A row that another transaction may delete is created and locked in one
+  statement (`insert … on conflict (key) do update set key = excluded.key
+  returning …`), never an insert followed by `select … for update`.
+- A history row (an accepted or revoked invitation) does not pin its parent:
+  `on delete set null` plus a CHECK that still requires the parent while the
+  row is open, its 23514 mapped to a 409 in the parent's delete handler.
 - Document numbers come from one upsert on `document_counters`, never
   select-then-insert.
 - A versioned update is `UPDATE ... WHERE id = $1 AND <tenant filter> AND
@@ -132,6 +138,17 @@ repeat. The repository is public: no real credentials or personal data, and
 - An endpoint that must answer the same for existing and unknown accounts does
   the same synchronous work on both branches; whatever differs runs after the
   response. Check it by comparing medians, not by reading the code.
+- An account is created only by accepting an invitation; nothing else
+  inserts into `staff`. An invited person is not a staff row until then.
+- A token that arrives in an emailed link reaches the API in a JSON body,
+  never in a path (the access log records paths). The page reads it into
+  memory once and removes the query with `history.replaceState`;
+  `index.html` sets `<meta name="referrer" content="strict-origin">` so it
+  never travels in a `Referer` header.
+- Nobody changes someone who holds a permission they do not hold (assignment,
+  activation, invitation), and nobody adds or removes such a permission on a
+  role. Deactivating a member deletes their sessions, uses up their reset
+  tokens and revokes the invitations they sent, in one transaction.
 - Never hash a password (Argon2 costs about 25 ms and 19 MiB) before the
   request has been throttled and its token or identity checked, and never
   while holding a transaction or a pool connection.
