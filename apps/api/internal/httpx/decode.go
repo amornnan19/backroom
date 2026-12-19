@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 )
@@ -22,12 +23,18 @@ var fieldName = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
 // types, malformed or empty bodies and trailing data (400). The 400 messages
 // never echo what the client sent.
 func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	return DecodeJSONLimit(w, r, dst, maxBodyBytes)
+}
+
+// DecodeJSONLimit is DecodeJSON with a body limit of limit bytes instead of
+// 1 MiB, for the few routes that take a larger document.
+func DecodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) error {
 	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mt != "application/json" {
 		return UnsupportedMediaType()
 	}
 
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		return decodeError(err)
 	}
@@ -56,6 +63,8 @@ func decodeError(err error) error {
 	switch {
 	case errors.As(err, &tooBig):
 		return PayloadTooLarge()
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		return New(http.StatusRequestTimeout, "request timeout")
 	case errors.As(err, &invalid):
 		return Internal(err) // dst is not a pointer: a server bug
 	case errors.Is(err, io.EOF):

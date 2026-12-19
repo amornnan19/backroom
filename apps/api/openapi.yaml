@@ -1037,6 +1037,180 @@ paths:
           $ref: '#/components/responses/Validation'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/products/bulk:
+    post:
+      operationId: createProducts
+      summary: Create several products with their variants
+      description: |
+        `createMany` of the data provider, for products only. `items` holds 1
+        to 500 bodies of `createProduct`, each validated exactly like it. One
+        transaction writes everything: any refusal rolls all of it back, and
+        nothing is created. Every offending entry is reported, keyed by its
+        0-based position: `items.<i>.<field>`, and `items.<i>.variants.<j>.sku`
+        for a variant. A SKU used twice in the batch is `already exists` on the
+        later entry; a SKU, category or image that the database refuses is
+        reported on the entry that holds it. `items` empty or missing is 422
+        `is required`, more than 500 is 422 `must have at most 500 items`,
+        checked before any SQL. The body is limited to 4 MiB (413) and must arrive
+        within a minute (408 `request timeout`). Errors come in two phases: every
+        validation error of every item is reported first; the database is asked
+        only when all items are valid, and then every database refusal is
+        reported together.
+      tags: [Products]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductBulkCreate'
+      responses:
+        '201':
+          description: The created products, with their variants, in the order of the request.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductBulkResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    patch:
+      operationId: updateProducts
+      summary: Change the status or the price of several products
+      description: |
+        `updateMany` of the data provider, for products only. `variables` holds
+        at least one of `status`, `price` (integer satang, 0 to
+        99,999,999,999) and `price_percent` (a number from -99 to 1000 with at
+        most two decimals; the new price is `round(price * (100 + price_percent)
+        / 100)`, halves away from zero). `price` and `price_percent` together
+        are 422 on `variables.price_percent`. No `version` is sent: every listed
+        product's `version` and `updated_at` move on by one, a product whose
+        values do not change included, so an open edit page meets a conflict on
+        its next save. Variants are not touched. One transaction; the products
+        are locked in ascending id order whatever the order of `ids`. Errors are
+        keyed `ids.<i>` with a 0-based `i`: `is not valid`, `is repeated`,
+        `does not exist`, `price is too large` (the new price is above
+        99,999,999,999) and `would make a variant price negative`. Any refusal
+        rolls everything back. `ids` holds 1 to 500 entries (422 otherwise,
+        before any SQL); the body is limited to 4 MiB (413) and must arrive
+        within a minute (408 `request timeout`). Errors come in two phases:
+        every validation error of every entry is reported first (`is not
+        valid`, `is repeated`, the `variables` errors); the database is asked
+        only when all are valid, and then every database refusal is reported
+        together.
+      tags: [Products]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductBulkUpdate'
+      responses:
+        '200':
+          description: The products after the change, with their variants, in the order of `ids`.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductBulkResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    delete:
+      operationId: deleteProducts
+      summary: Delete several draft products
+      description: |
+        `deleteMany` of the data provider, for products only. Every product
+        must be a draft with no stock or order history; its variants go with it.
+        Errors are keyed `ids.<i>`: `is not valid`, `is repeated`, `does not
+        exist`, `is not a draft` and `has stock or order history`. Every
+        offending entry is reported together, and any refusal rolls everything
+        back. `ids` holds 1 to 500 entries (422 otherwise, before any SQL); the
+        body is limited to 4 MiB (413) and must arrive within a minute (408
+        `request timeout`). Errors come in two phases: `is not valid` and `is
+        repeated` for every entry first; the database is asked only when all
+        are valid, and then every database refusal is reported together.
+      tags: [Products]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProductBulkDelete'
+      responses:
+        '200':
+          description: The deleted products as they were, with their variants, in the order of `ids`.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductBulkResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '408':
+          $ref: '#/components/responses/RequestTimeout'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /api/v1/products/{id}:
     parameters:
       - $ref: '#/components/parameters/ProductId'
@@ -2265,6 +2439,69 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ProductListItem'
+    ProductBulkResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Product'
+    ProductBulkCreate:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/ProductCreate'
+    ProductBulkVariables:
+      type: object
+      additionalProperties: false
+      description: At least one of the three; `price` and `price_percent` cannot be combined.
+      properties:
+        status:
+          type: string
+          enum: [draft, active, archived]
+        price:
+          type: integer
+          format: int64
+          description: Satang, 0 to 99,999,999,999.
+        price_percent:
+          type: number
+          minimum: -99
+          maximum: 1000
+          description: A number with at most two decimals; `-10` lowers every price by 10 %.
+    ProductBulkUpdate:
+      type: object
+      additionalProperties: false
+      required: [ids, variables]
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            type: string
+            format: uuid
+        variables:
+          $ref: '#/components/schemas/ProductBulkVariables'
+    ProductBulkDelete:
+      type: object
+      additionalProperties: false
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            type: string
+            format: uuid
     ProductVariantInput:
       type: object
       additionalProperties: false

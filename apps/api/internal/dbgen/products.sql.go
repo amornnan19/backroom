@@ -13,6 +13,106 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const bulkUpdateProducts = `-- name: BulkUpdateProducts :exec
+update products set
+  status = coalesce($1::text, status),
+  price = case
+    when $2::bigint is not null then $2::bigint
+    when $3::bigint is not null
+      then round(price::numeric * (10000 + $3::bigint) / 10000)::bigint
+    else price
+  end,
+  version = version + 1,
+  updated_at = now()
+where id = any($4::uuid[])
+`
+
+type BulkUpdateProductsParams struct {
+	Status       pgtype.Text
+	Price        pgtype.Int8
+	PricePercent pgtype.Int8
+	Ids          []uuid.UUID
+}
+
+// The bulk update. Only the fields given change; every listed product's
+// version moves on, changed or not. CheckBulkPrice has checked the
+// new price, so it fits a bigint.
+func (q *Queries) BulkUpdateProducts(ctx context.Context, arg BulkUpdateProductsParams) error {
+	_, err := q.db.Exec(ctx, bulkUpdateProducts,
+		arg.Status,
+		arg.Price,
+		arg.PricePercent,
+		arg.Ids,
+	)
+	return err
+}
+
+const checkBulkPrice = `-- name: CheckBulkPrice :many
+with target as (
+  select p.id,
+         case
+           when $2::bigint is not null then $2::bigint::numeric
+           when $3::bigint is not null
+             then round(p.price::numeric * (10000 + $3::bigint) / 10000)
+           else p.price::numeric
+         end as new_price
+  from products p
+  where p.id = any($4::uuid[])
+)
+select t.id,
+       (t.new_price > $1::bigint)::boolean as too_large,
+       exists (
+         select 1 from product_variants v
+         where v.product_id = t.id and t.new_price + v.price_delta < 0
+       ) as variant_negative
+from target t
+order by t.id
+`
+
+type CheckBulkPriceParams struct {
+	MaxPrice     int64
+	Price        pgtype.Int8
+	PricePercent pgtype.Int8
+	Ids          []uuid.UUID
+}
+
+type CheckBulkPriceRow struct {
+	ID              uuid.UUID
+	TooLarge        bool
+	VariantNegative bool
+}
+
+// With the locks of LockProductsForBulkUpdate held, says for each product
+// whether the bulk price change would break a rule: the new price is above the
+// bound, or some variant would sell for less than 0. The new price is `price`
+// when given, else the price moved by price_percent hundredths of a percent
+// (-9900 to 100000), rounded half away from zero, else the current one. A
+// product that does not exist is not returned.
+func (q *Queries) CheckBulkPrice(ctx context.Context, arg CheckBulkPriceParams) ([]CheckBulkPriceRow, error) {
+	rows, err := q.db.Query(ctx, checkBulkPrice,
+		arg.MaxPrice,
+		arg.Price,
+		arg.PricePercent,
+		arg.Ids,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CheckBulkPriceRow
+	for rows.Next() {
+		var i CheckBulkPriceRow
+		if err := rows.Scan(&i.ID, &i.TooLarge, &i.VariantNegative); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteProduct = `-- name: DeleteProduct :exec
 delete from products where id = $1
 `
@@ -79,6 +179,64 @@ func (q *Queries) GetProduct(ctx context.Context, id uuid.UUID) (GetProductRow, 
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const getProductsByIDs = `-- name: GetProductsByIDs :many
+select p.id, p.sku, p.name, p.status, p.price, p.cost_price, p.category_id,
+       c.name as category_name, p.image_upload_id, p.version, p.created_at, p.updated_at
+from products p
+join categories c on c.id = p.category_id
+where p.id = any($1::uuid[])
+`
+
+type GetProductsByIDsRow struct {
+	ID            uuid.UUID
+	Sku           string
+	Name          string
+	Status        string
+	Price         int64
+	CostPrice     int64
+	CategoryID    uuid.UUID
+	CategoryName  string
+	ImageUploadID uuid.NullUUID
+	Version       int32
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+// The bulk routes read many products and their variants in two statements,
+// whatever their number.
+func (q *Queries) GetProductsByIDs(ctx context.Context, ids []uuid.UUID) ([]GetProductsByIDsRow, error) {
+	rows, err := q.db.Query(ctx, getProductsByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GetProductsByIDsRow
+	for rows.Next() {
+		var i GetProductsByIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Sku,
+			&i.Name,
+			&i.Status,
+			&i.Price,
+			&i.CostPrice,
+			&i.CategoryID,
+			&i.CategoryName,
+			&i.ImageUploadID,
+			&i.Version,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const insertProduct = `-- name: InsertProduct :one
@@ -173,6 +331,41 @@ func (q *Queries) ListProductVariants(ctx context.Context, productID uuid.UUID) 
 	return items, nil
 }
 
+const listVariantsByProductIDs = `-- name: ListVariantsByProductIDs :many
+select id, created_at, updated_at, version, product_id, sku, name, price_delta from product_variants
+where product_id = any($1::uuid[])
+order by product_id, sku, id
+`
+
+func (q *Queries) ListVariantsByProductIDs(ctx context.Context, ids []uuid.UUID) ([]ProductVariant, error) {
+	rows, err := q.db.Query(ctx, listVariantsByProductIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProductVariant
+	for rows.Next() {
+		var i ProductVariant
+		if err := rows.Scan(
+			&i.ID,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Version,
+			&i.ProductID,
+			&i.Sku,
+			&i.Name,
+			&i.PriceDelta,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockProductStatus = `-- name: LockProductStatus :one
 select status from products where id = $1 for update
 `
@@ -183,6 +376,40 @@ func (q *Queries) LockProductStatus(ctx context.Context, id uuid.UUID) (string, 
 	var status string
 	err := row.Scan(&status)
 	return status, err
+}
+
+const lockProductStatuses = `-- name: LockProductStatuses :many
+select id, status from products
+where id = any($1::uuid[])
+order by id
+for update
+`
+
+type LockProductStatusesRow struct {
+	ID     uuid.UUID
+	Status string
+}
+
+// Locks the listed products in ascending id order and returns their status,
+// for a bulk delete. A product that does not exist is not returned.
+func (q *Queries) LockProductStatuses(ctx context.Context, ids []uuid.UUID) ([]LockProductStatusesRow, error) {
+	rows, err := q.db.Query(ctx, lockProductStatuses, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockProductStatusesRow
+	for rows.Next() {
+		var i LockProductStatusesRow
+		if err := rows.Scan(&i.ID, &i.Status); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lockProductVariants = `-- name: LockProductVariants :many
@@ -196,6 +423,37 @@ for no key update
 // lock order) and returns their ids.
 func (q *Queries) LockProductVariants(ctx context.Context, productID uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, lockProductVariants, productID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockProductsForBulkUpdate = `-- name: LockProductsForBulkUpdate :many
+select id from products
+where id = any($1::uuid[])
+order by id
+for no key update
+`
+
+// Locks the listed products in ascending id order (the project's lock order)
+// and returns the ids that exist. It is a statement of its own: a statement
+// that also read product_variants would use the snapshot from before the lock
+// wait, and miss a variant changed by the transaction it waited for.
+func (q *Queries) LockProductsForBulkUpdate(ctx context.Context, ids []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockProductsForBulkUpdate, ids)
 	if err != nil {
 		return nil, err
 	}

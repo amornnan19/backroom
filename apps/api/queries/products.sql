@@ -92,3 +92,78 @@ select status from products where id = $1 for update;
 
 -- name: DeleteProduct :exec
 delete from products where id = $1;
+
+-- The bulk routes read many products and their variants in two statements,
+-- whatever their number.
+-- name: GetProductsByIDs :many
+select p.id, p.sku, p.name, p.status, p.price, p.cost_price, p.category_id,
+       c.name as category_name, p.image_upload_id, p.version, p.created_at, p.updated_at
+from products p
+join categories c on c.id = p.category_id
+where p.id = any(sqlc.arg(ids)::uuid[]);
+
+-- name: ListVariantsByProductIDs :many
+select * from product_variants
+where product_id = any(sqlc.arg(ids)::uuid[])
+order by product_id, sku, id;
+
+-- Locks the listed products in ascending id order (the project's lock order)
+-- and returns the ids that exist. It is a statement of its own: a statement
+-- that also read product_variants would use the snapshot from before the lock
+-- wait, and miss a variant changed by the transaction it waited for.
+-- name: LockProductsForBulkUpdate :many
+select id from products
+where id = any(sqlc.arg(ids)::uuid[])
+order by id
+for no key update;
+
+-- With the locks of LockProductsForBulkUpdate held, says for each product
+-- whether the bulk price change would break a rule: the new price is above the
+-- bound, or some variant would sell for less than 0. The new price is `price`
+-- when given, else the price moved by price_percent hundredths of a percent
+-- (-9900 to 100000), rounded half away from zero, else the current one. A
+-- product that does not exist is not returned.
+-- name: CheckBulkPrice :many
+with target as (
+  select p.id,
+         case
+           when sqlc.narg(price)::bigint is not null then sqlc.narg(price)::bigint::numeric
+           when sqlc.narg(price_percent)::bigint is not null
+             then round(p.price::numeric * (10000 + sqlc.narg(price_percent)::bigint) / 10000)
+           else p.price::numeric
+         end as new_price
+  from products p
+  where p.id = any(sqlc.arg(ids)::uuid[])
+)
+select t.id,
+       (t.new_price > sqlc.arg(max_price)::bigint)::boolean as too_large,
+       exists (
+         select 1 from product_variants v
+         where v.product_id = t.id and t.new_price + v.price_delta < 0
+       ) as variant_negative
+from target t
+order by t.id;
+
+-- The bulk update. Only the fields given change; every listed product's
+-- version moves on, changed or not. CheckBulkPrice has checked the
+-- new price, so it fits a bigint.
+-- name: BulkUpdateProducts :exec
+update products set
+  status = coalesce(sqlc.narg(status)::text, status),
+  price = case
+    when sqlc.narg(price)::bigint is not null then sqlc.narg(price)::bigint
+    when sqlc.narg(price_percent)::bigint is not null
+      then round(price::numeric * (10000 + sqlc.narg(price_percent)::bigint) / 10000)::bigint
+    else price
+  end,
+  version = version + 1,
+  updated_at = now()
+where id = any(sqlc.arg(ids)::uuid[]);
+
+-- Locks the listed products in ascending id order and returns their status,
+-- for a bulk delete. A product that does not exist is not returned.
+-- name: LockProductStatuses :many
+select id, status from products
+where id = any(sqlc.arg(ids)::uuid[])
+order by id
+for update;

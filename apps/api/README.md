@@ -362,6 +362,7 @@ field must also be left out of the `Resource` passed to `listquery.Parse`.
 | `POST /products` | 201 `{data}`: the product and its 1 to 50 variants, one transaction. |
 | `PATCH /products/{id}` | 200 `{data}`. Partial, with a required `version`; a stale one is 409 `record was changed by someone else`. |
 | `DELETE /products/{id}` | 200 `{data}`. Only a `draft`: another status is 409 `only draft products can be deleted`; a draft whose variants stock or an order refers to is 409 `record is in use`. |
+| `POST`, `PATCH`, `DELETE /products/bulk` | The bulk routes, see below. |
 
 `data` is `id`, `sku`, `name`, `status` (`draft`, `active`, `archived`),
 `price` and `cost_price` (integer satang), `category` (`{id, name}`), `image`
@@ -415,6 +416,50 @@ a transition endpoint is about orders and purchase orders.
 - The list is `products p join categories c`, with `variant_count` as a
   correlated subquery: a page costs two statements (rows, total) however many
   rows it holds.
+
+### Bulk routes (`bulk.go`)
+
+`POST`, `PATCH` and `DELETE /products/bulk` are Refine's `createMany`,
+`updateMany` and `deleteMany` (spec 5.1) for products only; another resource
+gets them when a screen needs them. Every response is `{data: [product, ...]}`
+in the order of the request (201 for create, 200 otherwise; a delete answers
+with the products as they were, variants included), each product as the single
+routes show it.
+
+- All-or-nothing: one transaction, and any refusal rolls all of it back. The
+  422 names every offending entry by its 0-based position, `items.<i>.<field>`
+  (`items.<i>.variants.<j>.sku` for a variant) or `ids.<i>`, never only the
+  first. `items` or `ids` must hold 1 to 500 entries (`is required`, `must have
+  at most 500 items`), checked before any SQL. The body limit is 4 MiB
+  (`httpx.DecodeJSONLimit`); a larger body is the usual 413, and a body that
+  has not arrived within a minute (`SetReadDeadline` before decoding) is a 408
+  `request timeout`.
+- Errors come in two phases: every validation error of every entry first; the
+  database is asked only when all entries are valid, and then every database
+  refusal is reported, not only the first.
+- Create: each item goes through `cleanCreate`, the validation of `POST
+  /products`; a SKU used twice in the batch is `already exists` on the later
+  entry. The database is asked entry by entry inside a savepoint, so a taken
+  SKU, a missing category or a missing image is reported on the entry that
+  holds it, and every such entry is found.
+- Update: `variables` holds `status`, `price`, `price_percent` (-99 to 1000,
+  two decimals at most; the price becomes `round(price * (100 + percent) /
+  100)` on `numeric`, halves away from zero), alone or together except `price`
+  with `price_percent`. **No `version` is sent**, so each listed product's
+  `version` and `updated_at` move on by one, a product whose values do not
+  change included: an edit page opened before the change gets a 409 on its next
+  save. `ids.<i>` is refused when it names no product, when the new price is
+  above 99,999,999,999 (`price is too large`) or when a variant would sell for
+  less than 0. The locks are taken by one statement and the prices checked by a
+  second, so the variants are read after any wait for a lock, not before it.
+- Delete: every product must be a draft with no stock or order history.
+  History is found by deleting each product in a savepoint and reading the
+  restrict violation (SQLSTATE 23001), with no query beforehand.
+- Locking: only `products` rows, in ascending id order (`order by id for
+  update` or `for no key update`), whatever the order of `ids`; two requests
+  that list the same products in opposite orders cannot deadlock.
+- Limit: bulk create inserts the variants one statement each; batch them
+  before the CSV import calls `createMany` with many products.
 
 ## Uploads (`internal/uploads`)
 
@@ -533,7 +578,7 @@ return httpx.MapConstraint(err, productConstraints)
 a 422 on that field and returns any other error unchanged, so `Handle` stays
 the single exit.
 
-`httpx.DecodeJSON` requires `Content-Type: application/json` (415), limits the
+`httpx.DecodeJSON` (`DecodeJSONLimit` for a larger limit) requires `Content-Type: application/json` (415), limits the
 body to 1 MiB (413), and rejects `null`, unknown fields, wrong types, empty
 bodies and trailing data (400) without echoing the input. `httpx.NewValidator`
 collects field messages (`Add`, `Check`, `Required`) and `Err()` returns the
