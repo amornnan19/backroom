@@ -161,6 +161,16 @@ repeat. The repository is public: no real credentials or personal data, and
 - `fireEvent` runs inside `act()`, which flushes a transition at once: a test
   that must see the state in between dispatches native events with
   `IS_REACT_ACT_ENVIRONMENT = false` (`src/branch-race.test.tsx`).
+- A field the caller may not see (`cost_price` without `products:view_cost`)
+  is absent from every response and refused with a 422 when sent; the admin
+  hides it and never sends the key.
+- What a user may not do is absent, not disabled: sider items, routes
+  (`RequirePermission`), buttons and fields answer from `useAccess`, which
+  shows nothing protected while permissions load. The API stays the authority.
+- A guard that re-reads permissions or branches never unmounts a form the user
+  may have typed into: the page stays until they leave it, with a notice that
+  access changed and the refusal inline. A 422 `is not allowed` re-reads the
+  permissions as a 403 `forbidden` does.
 - A result the user must not miss (a failed sign-in, an invalid link) is shown
   inline, not only in a notification that fades.
 - A screen is not done until it has been driven in a real browser against the
