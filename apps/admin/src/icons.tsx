@@ -51,6 +51,9 @@ export const deletePath =
   "M2.5 4h11M6 4V2.5h4V4M3.75 4l.6 8.9a1 1 0 0 0 1 .85h5.3a1 1 0 0 0 1-.85l.6-8.9M6.5 7v4M9.5 7v4";
 // An arrow rising from a tray: replace a file by uploading another.
 export const uploadPath = "M8 10.5v-8M5 5.25l3-3 3 3M2.5 9.5v4h11v-4";
+// A closed padlock: a permission the user cannot grant.
+export const lockPath =
+  "M4 7.25h8v6.25H4zM5.75 7.25V5a2.25 2.25 0 0 1 4.5 0v2.25";
 export const gridPath =
   "M2.5 2.5h4.5v4.5H2.5zM9 2.5h4.5v4.5H9zM2.5 9h4.5v4.5H2.5zM9 9h4.5v4.5H9z";
 export const truckPath =
@@ -78,8 +81,11 @@ export const morePath =
   "M3 6.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5ZM8 6.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5ZM13 6.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5Z";
 
 // The sider's icons, as Refine's resource `meta.icon` wants them.
+export const shieldPath =
+  "M8 1.5l5.5 2v4.2c0 3.2-2.2 5.6-5.5 6.8-3.3-1.2-5.5-3.6-5.5-6.8V3.5z";
 export const dashboardIcon = <Icon path={gridPath} outline />;
 export const supplierIcon = <Icon path={truckPath} outline />;
 export const categoryIcon = <Icon path={folderTreePath} outline />;
 export const productIcon = <Icon path={tagPath} outline />;
 export const stockIcon = <Icon path={boxesPath} outline />;
+export const roleIcon = <Icon path={shieldPath} outline />;

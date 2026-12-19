@@ -126,7 +126,14 @@ describe("stock", () => {
     await menu.findByText("Stock");
     expect(
       menu.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["Dashboard", "Categories", "Products", "Stock", "Suppliers"]);
+    ).toEqual([
+      "Dashboard",
+      "Categories",
+      "Products",
+      "Stock",
+      "Suppliers",
+      "Roles",
+    ]);
 
     fireEvent.click(menu.getByRole("link", { name: "Stock" }));
 

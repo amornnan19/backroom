@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/amornnan19/backroom/apps/api/internal/access"
 	"github.com/amornnan19/backroom/apps/api/internal/auth"
 	"github.com/amornnan19/backroom/apps/api/internal/config"
 	"github.com/amornnan19/backroom/apps/api/internal/httpserver"
@@ -111,9 +112,9 @@ func newEnv(t *testing.T) *env {
 	})
 	srv, _ := httpserver.Build(config.Config{}, log, traced, func(r *httpx.Router) {
 		authn.Register(r)
-		tr := r.WithTenant(tn.Chain(authn.Authenticated))
-		tr.HandleTenant(http.MethodGet, "/probe", probe)
-		tr.HandleTenant(http.MethodPost, "/probe", probe)
+		tr := r.WithGuard(access.New(pool, log, authn, tn))
+		tr.HandleTenant(http.MethodGet, "/probe", httpx.Require("stock:list"), probe)
+		tr.HandleTenant(http.MethodPost, "/probe", httpx.Require("stock:list"), probe)
 	})
 	ts := httptest.NewServer(srv.Handler)
 	t.Cleanup(ts.Close)
@@ -343,20 +344,20 @@ func TestAccessLogCarriesTheBranchOfATenantRoute(t *testing.T) {
 	}
 }
 
-func TestWithoutWithTenantAnythingPanics(t *testing.T) {
+func TestWithoutWithGuardAnythingPanics(t *testing.T) {
 	defer func() {
 		if recover() == nil {
-			t.Fatal("HandleTenant on a Router without WithTenant did not panic")
+			t.Fatal("HandleTenant on a Router without WithGuard did not panic")
 		}
 	}()
-	httpx.NewRouter(http.NewServeMux()).HandleTenant("GET", "/x", http.NotFoundHandler())
+	httpx.NewRouter(http.NewServeMux()).HandleTenant("GET", "/x", httpx.Require("stock:list"), http.NotFoundHandler())
 }
 
 func TestRoutesRecordWhetherTheyAreTenantScoped(t *testing.T) {
 	r := httpx.NewRouter(http.NewServeMux())
-	tr := r.WithTenant(func(h http.Handler) http.Handler { return h })
-	r.Handle("GET", "/global", http.NotFoundHandler())
-	tr.HandleTenant("GET", "/scoped", http.NotFoundHandler())
+	tr := r.WithGuard(passGuard{})
+	r.Handle("GET", "/global", httpx.Public("test"), http.NotFoundHandler())
+	tr.HandleTenant("GET", "/scoped", httpx.Require("stock:list"), http.NotFoundHandler())
 	got := map[string]bool{}
 	for _, route := range r.Routes() {
 		got[route.Path] = route.Tenant
@@ -371,4 +372,17 @@ func (e *env) exec(sql string, args ...any) {
 	if _, err := e.pool.Exec(context.Background(), sql, args...); err != nil {
 		e.t.Fatalf("%s: %v", sql, err)
 	}
+}
+
+// passGuard is a Guard that guards nothing, for tests of the route table.
+type passGuard struct{}
+
+func (passGuard) Global([]string) func(http.Handler) http.Handler {
+	return func(h http.Handler) http.Handler { return h }
+}
+func (passGuard) Tenant([]string) func(http.Handler) http.Handler {
+	return func(h http.Handler) http.Handler { return h }
+}
+func (passGuard) InPathBranch(string) func(http.Handler) http.Handler {
+	return func(h http.Handler) http.Handler { return h }
 }

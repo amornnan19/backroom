@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/amornnan19/backroom/apps/api/internal/auth/password"
+	"github.com/amornnan19/backroom/apps/api/internal/perm"
 	"github.com/amornnan19/backroom/apps/api/internal/seed"
 	"github.com/amornnan19/backroom/apps/api/internal/testdb"
 )
@@ -223,11 +224,33 @@ func TestRoles(t *testing.T) {
 	if has("manager", "staff:create") {
 		t.Error("manager can create staff")
 	}
-	shape := regexp.MustCompile(`^[a-z_]+:[a-z_]+$`)
-	for _, perm := range rowsOf(t, pool, `select unnest(permissions) from roles`) {
-		if !shape.MatchString(perm) {
-			t.Errorf("permission %q does not match %s", perm, shape)
+	shape := regexp.MustCompile(`^[a-z][a-z-]*:[a-z_]+$`)
+	for _, p := range rowsOf(t, pool, `select unnest(permissions) from roles`) {
+		if !shape.MatchString(p) {
+			t.Errorf("permission %q does not match %s", p, shape)
 		}
+		if !perm.Valid(p) {
+			t.Errorf("permission %q is not in the catalogue", p)
+		}
+	}
+	owner := rowsOf(t, pool, `select unnest(permissions) from roles where name = 'owner' order by 1`)
+	want := perm.All()
+	slices.Sort(want)
+	if !slices.Equal(owner, want) {
+		t.Errorf("owner holds %d permissions, the catalogue has %d", len(owner), len(want))
+	}
+}
+
+func TestSecondRunResetsRolePermissions(t *testing.T) {
+	pool := seeded(t)
+	if _, err := pool.Exec(context.Background(), `update roles set permissions = '{}' where name = 'cashier'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := seed.Run(context.Background(), pool); err != nil {
+		t.Fatal(err)
+	}
+	if got := rowsOf(t, pool, `select unnest(permissions) from roles where name = 'cashier'`); len(got) == 0 {
+		t.Error("the seed did not restore the cashier's permissions")
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/amornnan19/backroom/apps/api/internal/access"
 	"github.com/amornnan19/backroom/apps/api/internal/auth"
 	"github.com/amornnan19/backroom/apps/api/internal/config"
 	"github.com/amornnan19/backroom/apps/api/internal/httpserver"
@@ -49,8 +50,9 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(func() { _ = authn.Close(context.Background()) })
 	srv, _ := httpserver.Build(config.Config{}, log, pool, func(r *httpx.Router) {
 		authn.Register(r)
-		products.New(pool, log).Register(r, authn.Authenticated)
-		stock.New(pool, log).Register(r.WithTenant(tenant.New(pool, log).Chain(authn.Authenticated)))
+		r = r.WithGuard(access.New(pool, log, authn, tenant.New(pool, log)))
+		products.New(pool, log).Register(r)
+		stock.New(pool, log).Register(r)
 	})
 	ts := httptest.NewServer(srv.Handler)
 	t.Cleanup(ts.Close)

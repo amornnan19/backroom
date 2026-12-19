@@ -12,6 +12,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -34,6 +35,7 @@ var Tables = []string{
 // zero Scope fails closed: its BranchID is uuid.Nil, which matches no row.
 type Scope struct {
 	branchID, staffID, roleID uuid.UUID
+	permissions               []string
 }
 
 // BranchID is the branch the request acts in; uuid.Nil for the zero Scope.
@@ -41,6 +43,10 @@ func (s Scope) BranchID() uuid.UUID { return s.branchID }
 
 // RoleID is the role the staff member holds in the branch.
 func (s Scope) RoleID() uuid.UUID { return s.roleID }
+
+// Has reports whether the role the staff member holds in the branch grants
+// permission. The zero Scope grants nothing.
+func (s Scope) Has(permission string) bool { return slices.Contains(s.permissions, permission) }
 
 // Valid reports whether the Scope came from the middleware.
 func (s Scope) Valid() bool { return s.branchID != uuid.Nil }
@@ -62,12 +68,6 @@ type Handler struct {
 // New returns a Handler. pool and log must not be nil.
 func New(pool *pgxpool.Pool, log *slog.Logger) *Handler {
 	return &Handler{pool: pool, log: log}
-}
-
-// Chain returns the wrapper of a tenant route for httpx.Router.WithTenant:
-// session, then CSRF (both inside authenticated), then the branch check.
-func (h *Handler) Chain(authenticated func(http.Handler) http.Handler) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler { return authenticated(h.Scoped(next)) }
 }
 
 const header = "X-Branch-Id"
@@ -96,8 +96,8 @@ func branchHeader(r *http.Request) (uuid.UUID, error) {
 }
 
 // Scoped checks the branch of every request against the staff member's
-// assignments, with one query and no cache, and stores the Scope in the
-// context. A branch that does not exist, is inactive or is not assigned all
+// assignments, with one query and no cache, and stores the Scope, with the
+// permissions of the role, in the context. A branch that does not exist, is inactive or is not assigned all
 // get the same 403, so a client cannot tell which branches exist. It must run
 // inside auth.Handler.Authenticated (Chain does that); without an identity it
 // answers 500 and never passes the request through.
@@ -114,7 +114,7 @@ func (h *Handler) Scoped(next http.Handler) http.Handler {
 			httpx.WriteError(w, r, h.log, err)
 			return
 		}
-		role, err := dbgen.New(h.pool).GetBranchRole(ctx, dbgen.GetBranchRoleParams{StaffID: who.StaffID, BranchID: branch})
+		access, err := dbgen.New(h.pool).GetBranchAccess(ctx, dbgen.GetBranchAccessParams{StaffID: who.StaffID, BranchID: branch})
 		if errors.Is(err, pgx.ErrNoRows) {
 			httpx.WriteError(w, r, h.log, errNoAccess)
 			return
@@ -124,7 +124,23 @@ func (h *Handler) Scoped(next http.Handler) http.Handler {
 			return
 		}
 		httpx.Annotate(ctx, "branch_id", branch)
-		ctx = context.WithValue(ctx, scopeKey{}, Scope{branchID: branch, staffID: who.StaffID, roleID: role})
+		ctx = context.WithValue(ctx, scopeKey{}, Scope{branchID: branch, staffID: who.StaffID, roleID: access.RoleID, permissions: access.Permissions})
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// Require refuses a request whose Scope does not grant any one of perms: 403
+// `forbidden`, the same for every permission. It runs inside Scoped; without a
+// Scope it refuses too.
+func Require(log *slog.Logger, perms []string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			scope, _ := FromContext(r.Context())
+			if !slices.ContainsFunc(perms, scope.Has) {
+				httpx.WriteError(w, r, log, httpx.Forbidden())
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }

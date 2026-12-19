@@ -13,21 +13,43 @@ insert into branches (id, name, code) values
   ('01940100-0000-7000-8000-000000000002', 'Chiang Mai', 'CNX')
 on conflict do nothing;
 
--- Permissions are resource:action. owner: everything. manager: everything but
--- create/edit/delete on branches, staff and roles. cashier: no cost price.
+-- Permissions are resource:action, from the catalogue in internal/perm (a
+-- test checks that every string here is in it). owner: everything. manager:
+-- everything but create/edit/delete on branches, staff and roles. cashier:
+-- sells and looks things up, no cost price.
+-- The permissions of these three roles are reset on every run (the id decides),
+-- so a change here reaches an existing development database.
 insert into roles (id, name, permissions) values
-  ('01940200-0000-7000-8000-000000000001', 'owner',
-   array(select r || ':' || a from unnest(array['branches','staff','roles','categories','products','suppliers','stock_levels','stock_movements','purchase_orders','orders','customers','uploads','audit_logs']) r cross join unnest(array['list','show','create','edit','delete']) a order by 1)
-   || array['orders:refund','products:view_cost','stock:adjust']),
-  ('01940200-0000-7000-8000-000000000002', 'manager',
-   array(select r || ':' || a from unnest(array['branches','staff','roles','categories','products','suppliers','stock_levels','stock_movements','purchase_orders','orders','customers','uploads','audit_logs']) r cross join unnest(array['list','show','create','edit','delete']) a
-         where not (r in ('branches', 'staff', 'roles') and a in ('create', 'edit', 'delete')) order by 1)
-   || array['orders:refund','products:view_cost','stock:adjust']),
+  ('01940200-0000-7000-8000-000000000001', 'owner', array[
+    'dashboard:show', 'products:list', 'products:show', 'products:create',
+    'products:edit', 'products:delete', 'products:view_cost', 'categories:list',
+    'categories:show', 'categories:create', 'categories:edit', 'categories:delete',
+    'suppliers:list', 'suppliers:show', 'suppliers:create', 'suppliers:edit',
+    'suppliers:delete', 'uploads:create', 'stock:list', 'stock:show',
+    'stock:adjust', 'purchase-orders:list', 'purchase-orders:show', 'purchase-orders:create',
+    'purchase-orders:edit', 'orders:list', 'orders:show', 'orders:create',
+    'orders:edit', 'orders:refund', 'customers:list', 'customers:show',
+    'audit-logs:list', 'branches:list', 'branches:show', 'branches:create',
+    'branches:edit', 'branches:delete', 'staff:list', 'staff:show',
+    'staff:create', 'staff:edit', 'staff:delete', 'roles:list',
+    'roles:show', 'roles:create', 'roles:edit', 'roles:delete']),
+  ('01940200-0000-7000-8000-000000000002', 'manager', array[
+    'dashboard:show', 'products:list', 'products:show', 'products:create',
+    'products:edit', 'products:delete', 'products:view_cost', 'categories:list',
+    'categories:show', 'categories:create', 'categories:edit', 'categories:delete',
+    'suppliers:list', 'suppliers:show', 'suppliers:create', 'suppliers:edit',
+    'suppliers:delete', 'uploads:create', 'stock:list', 'stock:show',
+    'stock:adjust', 'purchase-orders:list', 'purchase-orders:show', 'purchase-orders:create',
+    'purchase-orders:edit', 'orders:list', 'orders:show', 'orders:create',
+    'orders:edit', 'orders:refund', 'customers:list', 'customers:show',
+    'audit-logs:list', 'branches:list', 'branches:show', 'staff:list',
+    'staff:show', 'roles:list', 'roles:show']),
   ('01940200-0000-7000-8000-000000000003', 'cashier', array[
    'categories:list', 'categories:show', 'products:list', 'products:show',
-   'customers:list', 'customers:show', 'stock_levels:list', 'stock_levels:show',
+   'customers:list', 'customers:show', 'stock:list', 'stock:show',
    'orders:list', 'orders:show', 'orders:create'])
-on conflict do nothing;
+on conflict (id) do update set permissions = excluded.permissions
+  where roles.permissions is distinct from excluded.permissions;
 
 insert into staff (id, email, name, password_hash, is_active) values
   ('01940300-0000-7000-8000-000000000001', 'owner@backroom.test', 'Olivia Owner', '!', true),

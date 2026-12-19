@@ -319,8 +319,17 @@ func (h *Handler) permissions(w http.ResponseWriter, r *http.Request) error {
 		perms = []string{}
 	}
 	slices.Sort(perms)
+	// What the member may do to global data: the union over every active
+	// assignment (the header is ignored there).
+	global, err := dbgen.New(h.pool).GlobalPermissions(r.Context(), id.StaffID)
+	if err != nil {
+		return err
+	}
+	if global == nil {
+		global = []string{}
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": map[string]any{
-		"branch_id": branchID, "role": got.Role, "permissions": perms,
+		"branch_id": branchID, "role": got.Role, "permissions": perms, "global_permissions": global,
 	}})
 	return nil
 }

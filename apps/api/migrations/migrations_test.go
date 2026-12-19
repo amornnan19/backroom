@@ -300,6 +300,7 @@ func TestOtherConstraints(t *testing.T) {
 	}{
 		{"category is its own parent", `update categories set parent_id = id`, nil, checkViolation},
 		{"duplicate role name", `insert into roles (name) values ('owner')`, nil, uniqueViolation},
+		{"duplicate role name in another case", `insert into roles (name) values ('OWNER')`, nil, uniqueViolation},
 		{"duplicate upload path", `insert into uploads (path, mime, size, staff_id) values ('a.png', 'image/png', 1, $1)`, []any{f.staff}, uniqueViolation},
 		{"counter period too short", `insert into document_counters (branch_id, kind, period) values ($1, 'order', '26')`, []any{f.branch}, checkViolation},
 		{"counter period letters", `insert into document_counters (branch_id, kind, period) values ($1, 'order', 'ab12')`, []any{f.branch}, checkViolation},

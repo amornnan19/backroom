@@ -45,7 +45,7 @@ func newExerciser(t *testing.T, doc *openapi3.T, base string) *exerciser {
 	}
 	return &exerciser{
 		t: t, base: base, doc: doc, router: router, seen: map[string]bool{},
-		client: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
 }
 

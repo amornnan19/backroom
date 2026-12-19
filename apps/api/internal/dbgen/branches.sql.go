@@ -30,26 +30,64 @@ func (q *Queries) GetBranch(ctx context.Context, id uuid.UUID) (Branch, error) {
 	return i, err
 }
 
-const getBranchRole = `-- name: GetBranchRole :one
-select sb.role_id
+const getBranchAccess = `-- name: GetBranchAccess :one
+select sb.role_id, r.permissions
 from staff_branches sb
 join branches b on b.id = sb.branch_id
+join roles r on r.id = sb.role_id
 where sb.staff_id = $1 and sb.branch_id = $2 and b.is_active
 `
 
-type GetBranchRoleParams struct {
+type GetBranchAccessParams struct {
 	StaffID  uuid.UUID
 	BranchID uuid.UUID
 }
 
+type GetBranchAccessRow struct {
+	RoleID      uuid.UUID
+	Permissions []string
+}
+
 // The branch check of a tenant route, run on every request: the role of the
-// staff member in the branch, and no row when the branch does not exist, is
-// inactive or is not assigned to them.
-func (q *Queries) GetBranchRole(ctx context.Context, arg GetBranchRoleParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, getBranchRole, arg.StaffID, arg.BranchID)
-	var role_id uuid.UUID
-	err := row.Scan(&role_id)
-	return role_id, err
+// staff member in the branch with its permissions, and no row when the branch
+// does not exist, is inactive or is not assigned to them.
+func (q *Queries) GetBranchAccess(ctx context.Context, arg GetBranchAccessParams) (GetBranchAccessRow, error) {
+	row := q.db.QueryRow(ctx, getBranchAccess, arg.StaffID, arg.BranchID)
+	var i GetBranchAccessRow
+	err := row.Scan(&i.RoleID, &i.Permissions)
+	return i, err
+}
+
+const globalPermissions = `-- name: GlobalPermissions :many
+select distinct p::text as permission
+from staff_branches sb
+join branches b on b.id = sb.branch_id and b.is_active
+join roles r on r.id = sb.role_id
+cross join lateral unnest(r.permissions) as p
+where sb.staff_id = $1
+order by 1
+`
+
+// The permissions of a staff member over global data: the union over every
+// assignment to an active branch. Run on every request.
+func (q *Queries) GlobalPermissions(ctx context.Context, staffID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, globalPermissions, staffID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var permission string
+		if err := rows.Scan(&permission); err != nil {
+			return nil, err
+		}
+		items = append(items, permission)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listActiveBranches = `-- name: ListActiveBranches :many

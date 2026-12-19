@@ -550,3 +550,109 @@ button:focus-visible,
   margin: 4px 0 0;
   padding-left: 20px;
 }
+
+/* The permission matrix of a role. */
+.backroom-matrix {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.backroom-matrix caption {
+  caption-side: top;
+  text-align: left;
+  font-weight: 600;
+  padding-bottom: 8px;
+}
+
+.backroom-matrix th,
+.backroom-matrix td {
+  padding: 6px 8px;
+  border-bottom: 1px solid rgba(5, 5, 5, 0.06);
+  vertical-align: top;
+  text-align: center;
+}
+
+.backroom-matrix th[scope="row"],
+.backroom-matrix th:first-child {
+  text-align: left;
+  white-space: nowrap;
+}
+
+.backroom-matrix-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.backroom-matrix-other {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.backroom-locked {
+  display: inline-flex;
+  align-items: center;
+  color: rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.backroom-lock {
+  width: 12px;
+  height: 12px;
+  vertical-align: -1px;
+  color: rgba(0, 0, 0, 0.45);
+}
+
+.backroom-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* A refusal is focused after a failed save: no ring on the wrapper itself. */
+.backroom-refusal:focus {
+  outline: none;
+}
+
+/* The Name field's error and the matrix below it. */
+.backroom-role-name-gap .ant-form-item-explain-error {
+  margin-bottom: 8px;
+}
+
+.backroom-matrix-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.backroom-matrix-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(5, 5, 5, 0.06);
+}
+
+.backroom-matrix-group-cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+}
+
+/* On a phone every checkbox is a 40 px target. */
+.backroom-matrix-groups .backroom-matrix-check {
+  min-height: 40px;
+  min-width: 40px;
+  align-items: center;
+}
+
+.backroom-matrix-groups .backroom-matrix-check .ant-checkbox {
+  padding: 8px;
+}

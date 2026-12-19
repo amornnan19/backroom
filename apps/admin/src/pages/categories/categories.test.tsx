@@ -1888,6 +1888,7 @@ describe("categories", () => {
         "Products",
         "Stock",
         "Suppliers",
+        "Roles",
       ]);
       for (const item of items) {
         const icon = item.querySelector(":scope > .ant-menu-item-icon");

@@ -175,5 +175,6 @@ func TestCategoriesResponsesMatchDocument(t *testing.T) {
 		}
 	}
 
+	forbidWithoutPermissions(t, x, srv, pool, categoriesBase)
 	x.requireExercised([]string{categoriesBase}, notExercisedCategories)
 }

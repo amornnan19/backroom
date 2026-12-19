@@ -6,7 +6,9 @@ import type {
   MeBranch,
   Product,
   ProductListItem,
+  PermissionResource,
   ProductVariant,
+  Role,
   StockLevel,
   Supplier,
 } from "../api";
@@ -401,6 +403,95 @@ function checkSupplierBody(
   return { errors, values };
 }
 
+// The permission catalogue as the API serves it (apps/api/internal/perm), and
+// the roles of the seed. `owner` is the one member who can still manage roles
+// and staff: a change that takes roles:edit or staff:edit from it is refused,
+// as the API's lockout rule does.
+const crudActions = ["list", "show", "create", "edit", "delete"];
+export const catalogue: PermissionResource[] = [
+  { resource: "dashboard", actions: ["show"] },
+  {
+    resource: "products",
+    actions: [...crudActions, "view_cost"],
+  },
+  { resource: "categories", actions: crudActions },
+  { resource: "suppliers", actions: crudActions },
+  { resource: "uploads", actions: ["create"] },
+  { resource: "stock", actions: ["list", "show", "adjust"] },
+  {
+    resource: "purchase-orders",
+    actions: ["list", "show", "create", "edit"],
+  },
+  {
+    resource: "orders",
+    actions: ["list", "show", "create", "edit", "refund"],
+  },
+  { resource: "customers", actions: ["list", "show"] },
+  { resource: "audit-logs", actions: ["list"] },
+  { resource: "branches", actions: crudActions },
+  { resource: "staff", actions: crudActions },
+  { resource: "roles", actions: crudActions },
+];
+export const allPermissions = catalogue.flatMap((r) =>
+  r.actions.map((a) => `${r.resource}:${a}`),
+);
+
+export const role = {
+  owner: "0194a8f0-0000-7000-8000-0000000000c1",
+  manager: "0194a8f0-0000-7000-8000-0000000000c2",
+  cashier: "0194a8f0-0000-7000-8000-0000000000c3",
+  stocker: "0194a8f0-0000-7000-8000-0000000000c4",
+  gone: "0194a8f0-0000-7000-8000-0000000000cf",
+};
+
+export function seedRoles(): Role[] {
+  const at = "2026-12-01T09:00:00Z";
+  const make = (
+    id: string,
+    name: string,
+    permissions: string[],
+    staff_count: number,
+  ): Role => ({
+    id,
+    name,
+    permissions: [...permissions].sort(),
+    staff_count,
+    version: 1,
+    created_at: at,
+    updated_at: at,
+  });
+  return [
+    make(role.owner, "owner", allPermissions, 1),
+    make(
+      role.manager,
+      "manager",
+      allPermissions.filter(
+        (p) => !/^(branches|staff|roles):(create|edit|delete)$/.test(p),
+      ),
+      2,
+    ),
+    make(
+      role.cashier,
+      "cashier",
+      [
+        "categories:list",
+        "categories:show",
+        "products:list",
+        "products:show",
+        "customers:list",
+        "customers:show",
+        "stock:list",
+        "stock:show",
+        "orders:list",
+        "orders:show",
+        "orders:create",
+      ],
+      3,
+    ),
+    make(role.stocker, "Stocker", ["stock:list", "stock:show"], 0),
+  ];
+}
+
 export function installFakeApi({ signedIn = false } = {}) {
   const state = {
     signedIn,
@@ -414,6 +505,10 @@ export function installFakeApi({ signedIn = false } = {}) {
     productCounts: seedProductCounts(),
     products: seedProducts(),
     variantsInUse: seedVariantsInUse(),
+    roles: seedRoles(),
+    // What the signed-in user holds over global data (`global_permissions`):
+    // the only permissions they can add to a role.
+    held: [...allPermissions],
     // The uploads the API holds, by id.
     uploads: new Map<string, { mime: string; size: number }>(),
   };
@@ -611,6 +706,219 @@ export function installFakeApi({ signedIn = false } = {}) {
         return apiError(409, "record is in use");
       }
       state.suppliers = state.suppliers.filter((row) => row.id !== id);
+      return json(200, { data: found });
+    }
+    return apiError(405, "method not allowed");
+  };
+
+  // The roles endpoints as the API serves them (apps/api/internal/roles): the
+  // catalogue, page mode with `contains` on name, the version check, the
+  // escalation rule (a permission added to a role must be one the user holds),
+  // the lockout rule for the owner role and the in-use refusal.
+  const rolesApi = (call: Call): Response | undefined => {
+    const url = new URL(call.path, "http://fake.test");
+    if (url.pathname === "/api/v1/permissions") {
+      if (!state.signedIn) {
+        return apiError(401, "authentication required");
+      }
+      return call.method === "GET"
+        ? json(200, { data: catalogue })
+        : apiError(405, "method not allowed");
+    }
+    if (url.pathname === "/api/v1/auth/permissions") {
+      if (!state.signedIn) {
+        return apiError(401, "unauthorized");
+      }
+      return json(200, {
+        data: {
+          branch_id: call.headers.get("X-Branch-Id"),
+          role: "owner",
+          permissions: [...state.held].sort(),
+          global_permissions: [...state.held].sort(),
+        },
+      });
+    }
+    const match = /^\/api\/v1\/roles(?:\/([^/]+))?$/.exec(url.pathname);
+    if (!match) {
+      return undefined;
+    }
+    if (!state.signedIn) {
+      return apiError(401, "authentication required");
+    }
+    if (call.method !== "GET" && !csrfOk(call)) {
+      return apiError(403, "invalid csrf token");
+    }
+    const id = match[1];
+    const found = state.roles.find((row) => row.id === id);
+    const now = new Date().toISOString();
+    const sorted = (list: string[]) => [...new Set(list)].sort();
+
+    const check = (
+      body: Record<string, unknown>,
+      partial: boolean,
+    ): Record<string, string[]> => {
+      const errors: Record<string, string[]> = {};
+      if (!partial || "name" in body) {
+        const name =
+          typeof body["name"] === "string" ? body["name"].trim() : "";
+        if (name === "") {
+          errors["name"] = ["is required"];
+        } else if ([...name].length > 60) {
+          errors["name"] = ["must be at most 60 characters"];
+        } else if (state.roles.some((r) => r.name === name && r.id !== id)) {
+          errors["name"] = ["already exists"];
+        }
+      }
+      const perms = body["permissions"];
+      if (Array.isArray(perms)) {
+        if (perms.some((p) => !allPermissions.includes(p as string))) {
+          errors["permissions"] = ["contains an unknown permission"];
+        }
+      }
+      return errors;
+    };
+    // The escalation and lockout rules, checked against what the write would
+    // store.
+    const refuse = (
+      next: string[],
+      before: string[],
+      roleId?: string,
+    ): Response | undefined => {
+      const added = next.filter((p) => !before.includes(p));
+      if (added.some((p) => !state.held.includes(p))) {
+        return apiError(422, "Validation failed", {
+          permissions: ["contains a permission you do not hold"],
+        });
+      }
+      if (
+        roleId === role.owner &&
+        !(next.includes("roles:edit") && next.includes("staff:edit"))
+      ) {
+        return apiError(422, "Validation failed", {
+          permissions: ["would leave nobody able to manage roles and staff"],
+        });
+      }
+      return undefined;
+    };
+
+    if (id === undefined && call.method === "GET") {
+      const ids = url.searchParams.get("ids");
+      if (ids !== null) {
+        const wanted = ids.split(",");
+        return json(200, {
+          data: state.roles.filter((row) => wanted.includes(row.id)),
+        });
+      }
+      let rows = [...state.roles];
+      const filters = JSON.parse(url.searchParams.get("filters") ?? "[]") as {
+        field: string;
+        operator: string;
+        value: string;
+      }[];
+      for (const filter of filters) {
+        if (filter.field !== "name" || filter.operator !== "contains") {
+          return apiError(422, "Validation failed", {
+            filters: ["unknown field"],
+          });
+        }
+        rows = rows.filter((row) =>
+          row.name.toLowerCase().includes(filter.value.toLowerCase()),
+        );
+      }
+      const sorts = (url.searchParams.get("sort") ?? "name").split(",");
+      if (
+        sorts.some(
+          (sort) => !["name", "updated_at"].includes(sort.replace(/^-/, "")),
+        )
+      ) {
+        return apiError(422, "Validation failed", { sort: ["unknown field"] });
+      }
+      rows.sort((a, b) => {
+        for (const sort of sorts) {
+          const desc = sort.startsWith("-");
+          const key = (desc ? sort.slice(1) : sort) as "name" | "updated_at";
+          const result = a[key].localeCompare(b[key]);
+          if (result !== 0) {
+            return desc ? -result : result;
+          }
+        }
+        return a.id.localeCompare(b.id);
+      });
+      const perPage = Number(url.searchParams.get("per_page") ?? 20);
+      const page = Number(url.searchParams.get("page") ?? 1);
+      return json(200, {
+        data: rows.slice((page - 1) * perPage, page * perPage),
+        total: rows.length,
+      });
+    }
+
+    if (id === undefined && call.method === "POST") {
+      const body = (call.body ?? {}) as Record<string, unknown>;
+      const errors = check(body, false);
+      if (Object.keys(errors).length > 0) {
+        return apiError(422, "Validation failed", errors);
+      }
+      const permissions = sorted((body["permissions"] ?? []) as string[]);
+      const refused = refuse(permissions, []);
+      if (refused) {
+        return refused;
+      }
+      const row: Role = {
+        id: `0194a8f0-0000-7000-8000-0000000000${(state.roles.length + 0xd0).toString(16)}`,
+        name: (body["name"] as string).trim(),
+        permissions,
+        staff_count: 0,
+        version: 1,
+        created_at: now,
+        updated_at: now,
+      };
+      state.roles.push(row);
+      return json(201, { data: row });
+    }
+
+    if (id !== undefined && call.method === "GET") {
+      return found ? json(200, { data: found }) : apiError(404, "not found");
+    }
+
+    if (id !== undefined && call.method === "PATCH") {
+      const body = (call.body ?? {}) as Record<string, unknown>;
+      const errors = check(body, true);
+      if (body["version"] === undefined || body["version"] === null) {
+        errors["version"] = ["is required"];
+      }
+      if (Object.keys(errors).length > 0) {
+        return apiError(422, "Validation failed", errors);
+      }
+      if (!found) {
+        return apiError(404, "not found");
+      }
+      if (found.version !== body["version"]) {
+        return apiError(409, "record was changed by someone else");
+      }
+      if (Array.isArray(body["permissions"])) {
+        const next = sorted(body["permissions"] as string[]);
+        const refused = refuse(next, found.permissions, found.id);
+        if (refused) {
+          return refused;
+        }
+        found.permissions = next;
+      }
+      if (typeof body["name"] === "string") {
+        found.name = body["name"].trim();
+      }
+      found.version += 1;
+      found.updated_at = now;
+      return json(200, { data: found });
+    }
+
+    if (id !== undefined && call.method === "DELETE") {
+      if (!found) {
+        return apiError(404, "not found");
+      }
+      if (found.staff_count > 0) {
+        return apiError(409, "role is assigned to staff");
+      }
+      state.roles = state.roles.filter((row) => row.id !== id);
       return json(200, { data: found });
     }
     return apiError(405, "method not allowed");
@@ -1808,6 +2116,7 @@ export function installFakeApi({ signedIn = false } = {}) {
     }
     return (
       suppliersApi(call) ??
+      rolesApi(call) ??
       stockApi(call) ??
       categoriesApi(call) ??
       uploadsApi(call) ??

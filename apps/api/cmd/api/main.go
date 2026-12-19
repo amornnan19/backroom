@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/amornnan19/backroom/apps/api/internal/access"
 	"github.com/amornnan19/backroom/apps/api/internal/auth"
 	"github.com/amornnan19/backroom/apps/api/internal/categories"
 	"github.com/amornnan19/backroom/apps/api/internal/config"
@@ -23,6 +24,7 @@ import (
 	"github.com/amornnan19/backroom/apps/api/internal/logging"
 	"github.com/amornnan19/backroom/apps/api/internal/mailer"
 	"github.com/amornnan19/backroom/apps/api/internal/products"
+	"github.com/amornnan19/backroom/apps/api/internal/roles"
 	"github.com/amornnan19/backroom/apps/api/internal/stock"
 	"github.com/amornnan19/backroom/apps/api/internal/suppliers"
 	"github.com/amornnan19/backroom/apps/api/internal/tenant"
@@ -134,14 +136,17 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, h hooks) (e
 	categoryRoutes := categories.New(pool, log)
 	productRoutes := products.New(pool, log)
 	stockRoutes := stock.New(pool, log)
-	tenants := tenant.New(pool, log)
+	roleRoutes := roles.New(pool, log)
+	guard := access.New(pool, log, authn, tenant.New(pool, log))
 	srv, _ := httpserver.Build(cfg, log, pool, func(r *httpx.Router) {
 		authn.Register(r)
-		supplierRoutes.Register(r, authn.Authenticated)
-		categoryRoutes.Register(r, authn.Authenticated)
-		productRoutes.Register(r, authn.Authenticated)
-		uploadRoutes.Register(r, authn.Authenticated)
-		stockRoutes.Register(r.WithTenant(tenants.Chain(authn.Authenticated)))
+		r = r.WithGuard(guard)
+		supplierRoutes.Register(r)
+		categoryRoutes.Register(r)
+		productRoutes.Register(r)
+		uploadRoutes.Register(r)
+		stockRoutes.Register(r)
+		roleRoutes.Register(r)
 	})
 	srv.BaseContext = func(net.Listener) context.Context { return baseCtx }
 	if h.wrap != nil {
