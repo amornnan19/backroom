@@ -1,6 +1,10 @@
 import { vi } from "vitest";
 import type {
+  Branch,
   Category,
+  Invitation,
+  StaffAssignment,
+  StaffMember,
   CategoryNode,
   Me,
   MeBranch,
@@ -502,6 +506,121 @@ export function permissionsOf(name: "owner" | "manager" | "cashier"): string[] {
   return found.permissions;
 }
 
+// The branches the fake API knows (the user is in the first two).
+export const allBranches: Branch[] = [
+  { id: branch.bkk, code: "BKK", name: "Bangkok", is_active: true },
+  { id: branch.cnx, code: "CNX", name: "Chiang Mai", is_active: true },
+  { id: branch.hkt, code: "HKT", name: "Phuket", is_active: true },
+];
+
+export const person = {
+  owner: user.id,
+  manager: "0194a8f0-0000-7000-8000-0000000000d2",
+  cashier: "0194a8f0-0000-7000-8000-0000000000d3",
+  former: "0194a8f0-0000-7000-8000-0000000000d4",
+  // Holds more than the user does: nobody may change them (decision 7).
+  overlord: "0194a8f0-0000-7000-8000-0000000000d5",
+  gone: "0194a8f0-0000-7000-8000-0000000000df",
+};
+
+export function seedStaff(): StaffMember[] {
+  const at = "2026-12-01T09:00:00Z";
+  const assignment = (
+    b: Branch,
+    roleId: string,
+    roleName: string,
+  ): StaffMember["branches"][number] => ({
+    branch: b,
+    role: { id: roleId, name: roleName },
+    version: 1,
+    editable: true,
+    reason: null,
+  });
+  const make = (
+    id: string,
+    name: string,
+    email: string,
+    is_active: boolean,
+    branches: StaffMember["branches"],
+  ): StaffMember => ({
+    id,
+    name,
+    email,
+    is_active,
+    locale: "en",
+    branches,
+    version: 1,
+    created_at: at,
+    updated_at: at,
+  });
+  const [b1, b2] = allBranches as [Branch, Branch];
+  return [
+    make(person.owner, "Owner Example", "owner@backroom.test", true, [
+      assignment(b1, role.owner, "owner"),
+      assignment(b2, role.owner, "owner"),
+    ]),
+    make(person.manager, "Mali Manager", "mali@backroom.test", true, [
+      assignment(b1, role.manager, "manager"),
+    ]),
+    make(person.cashier, "Chai Cashier", "chai@backroom.test", true, [
+      assignment(b1, role.cashier, "cashier"),
+    ]),
+    make(person.former, "Former Staff", "former@backroom.test", false, [
+      assignment(b1, role.cashier, "cashier"),
+    ]),
+    make(person.overlord, "Ola Overlord", "ola@backroom.test", true, []),
+  ];
+}
+
+// 43 characters each, as the API's tokens are.
+export const inviteToken = {
+  valid: "validvalidvalidvalidvalidvalidvalidvalidvali",
+  weak: "weakweakweakweakweakweakweakweakweakweakweakw",
+  gone: "gonegonegonegonegonegonegonegonegonegonegonegon",
+  busy: "busybusybusybusybusybusybusybusybusybusybusyb",
+};
+
+export const invitation = {
+  pending: "0194a8f0-0000-7000-8000-0000000000e1",
+  expired: "0194a8f0-0000-7000-8000-0000000000e2",
+  accepted: "0194a8f0-0000-7000-8000-0000000000e3",
+  revoked: "0194a8f0-0000-7000-8000-0000000000e4",
+  // Its role grants more than the user holds (decision 7).
+  big: "0194a8f0-0000-7000-8000-0000000000e5",
+};
+
+export function seedInvitations(): Invitation[] {
+  const make = (
+    id: string,
+    email: string,
+    status: Invitation["status"],
+    day: number,
+  ): Invitation => ({
+    id,
+    email,
+    name: `Invited ${status}`,
+    branch: { id: branch.bkk, code: "BKK", name: "Bangkok" },
+    role: { id: role.cashier, name: "cashier" },
+    status,
+    invited_by: { id: user.id, name: user.name },
+    expires_at: `2026-12-2${day}T09:00:00Z`,
+    accepted_at: status === "accepted" ? "2026-12-02T09:00:00Z" : null,
+    revoked_at: status === "revoked" ? "2026-12-02T09:00:00Z" : null,
+    version: 1,
+    created_at: `2026-12-0${day}T09:00:00Z`,
+  });
+  return [
+    make(invitation.pending, "new.hire@backroom.test", "pending", 5),
+    make(invitation.expired, "late@backroom.test", "expired", 1),
+    make(invitation.accepted, "joined@backroom.test", "accepted", 2),
+    make(invitation.revoked, "withdrawn@backroom.test", "revoked", 3),
+    {
+      ...make(invitation.big, "big@backroom.test", "pending", 4),
+      role: { id: role.owner, name: "owner" },
+    },
+  ];
+}
+
 export function installFakeApi({ signedIn = false } = {}) {
   const state = {
     signedIn,
@@ -516,9 +635,30 @@ export function installFakeApi({ signedIn = false } = {}) {
     products: seedProducts(),
     variantsInUse: seedVariantsInUse(),
     roles: seedRoles(),
+    staff: seedStaff(),
+    branchList: allBranches.map((b) => ({ ...b })),
+    invitations: seedInvitations(),
+    // People nobody but an owner may change (decision 7), and the people
+    // whose deactivation or demotion would leave nobody to manage staff.
+    holdsMore: new Set<string>([person.overlord]),
+    lockout: new Set<string>(),
+    // The branches the user lacks staff:edit in (the API's 403).
+    noStaffEdit: new Set<string>(),
+    // Invitations are refused (429) once this many have been sent.
+    invitationLimit: 20,
+    sent: 0,
+    // The invitation each token opens; the accounts made by accepting.
+    tokens: {
+      [inviteToken.valid]: invitation.pending,
+      [inviteToken.weak]: invitation.pending,
+      [inviteToken.busy]: invitation.pending,
+    } as Record<string, string>,
+    accepted: [] as { token: string; password: string; name?: string }[],
     // What the signed-in user holds over global data (`global_permissions`):
     // the only permissions they can add to a role.
     held: [...allPermissions],
+    // Roles an open invitation names: deleting one is a 409.
+    openInvitationRoles: [] as string[],
     // What the role in one branch (by id) holds, where it is not `held`.
     heldByBranch: {} as Record<string, string[]>,
     // The uploads the API holds, by id.
@@ -798,8 +938,12 @@ export function installFakeApi({ signedIn = false } = {}) {
       before: string[],
       roleId?: string,
     ): Response | undefined => {
-      const added = next.filter((p) => !before.includes(p));
-      if (added.some((p) => !state.held.includes(p))) {
+      // Nobody adds or removes a permission they do not hold.
+      const changed = [
+        ...next.filter((p) => !before.includes(p)),
+        ...before.filter((p) => !next.includes(p)),
+      ];
+      if (changed.some((p) => !state.held.includes(p))) {
         return apiError(422, "Validation failed", {
           permissions: ["contains a permission you do not hold"],
         });
@@ -931,6 +1075,14 @@ export function installFakeApi({ signedIn = false } = {}) {
       }
       if (found.staff_count > 0) {
         return apiError(409, "role is assigned to staff");
+      }
+      if (state.openInvitationRoles.includes(found.id)) {
+        return apiError(409, "role has an open invitation");
+      }
+      if (found.permissions.some((p) => !state.held.includes(p))) {
+        return apiError(422, "Validation failed", {
+          permissions: ["contains a permission you do not hold"],
+        });
       }
       state.roles = state.roles.filter((row) => row.id !== id);
       return json(200, { data: found });
@@ -2119,6 +2271,424 @@ export function installFakeApi({ signedIn = false } = {}) {
     return apiError(405, "method not allowed");
   };
 
+  // The staff, branches and invitations endpoints as the API serves them
+  // (apps/api/internal/staff, invitations and auth): page mode with an `or`
+  // group of `contains` on name and email and `is_active`, the version check,
+  // the rule that nobody changes someone who holds more, the lockout rule, the
+  // assignment rules, the throttle of invitations and the two public calls that
+  // carry the token in the body.
+  const staffApi = (call: Call): Response | undefined => {
+    const url = new URL(call.path, "http://fake.test");
+    const publicCall = /^\/api\/v1\/auth\/invitations\/(lookup|accept)$/.exec(
+      url.pathname,
+    );
+    if (publicCall) {
+      const body = (call.body ?? {}) as Record<string, unknown>;
+      const token = typeof body["token"] === "string" ? body["token"] : "";
+      const found = state.invitations.find((i) => i.id === state.tokens[token]);
+      const live = found?.status === "pending" ? found : undefined;
+      if (publicCall[1] === "lookup") {
+        if (token === "") {
+          return apiError(422, "Validation failed", { token: ["is required"] });
+        }
+        return live
+          ? json(200, {
+              data: {
+                email: live.email,
+                name: live.name,
+                branch: { code: live.branch.code, name: live.branch.name },
+                role: { name: live.role?.name ?? "" },
+                expires_at: live.expires_at,
+              },
+            })
+          : apiError(404, "invitation is not valid");
+      }
+      if (token === inviteToken.busy) {
+        return apiError(503, "server busy", undefined, { "Retry-After": "5" });
+      }
+      if (!live) {
+        return apiError(404, "invitation is not valid");
+      }
+      const password =
+        typeof body["password"] === "string" ? body["password"] : "";
+      if (password.length < 10) {
+        return apiError(422, "Validation failed", {
+          password: ["must be at least 10 characters"],
+        });
+      }
+      if (token === inviteToken.gone) {
+        return apiError(409, "invitation is no longer valid");
+      }
+      state.accepted.push({
+        token,
+        password,
+        ...(typeof body["name"] === "string" ? { name: body["name"] } : {}),
+      });
+      live.status = "accepted";
+      delete state.tokens[token];
+      return empty();
+    }
+
+    if (url.pathname === "/api/v1/branches" && call.method === "GET") {
+      return state.signedIn
+        ? json(200, { data: state.branchList })
+        : apiError(401, "authentication required");
+    }
+    const match =
+      /^\/api\/v1\/(staff|invitations)(?:\/([^/]+))?(?:\/(branches|resend)(?:\/([^/]+))?)?$/.exec(
+        url.pathname,
+      );
+    if (!match) {
+      return undefined;
+    }
+    if (!state.signedIn) {
+      return apiError(401, "authentication required");
+    }
+    if (call.method !== "GET" && !csrfOk(call)) {
+      return apiError(403, "invalid csrf token");
+    }
+    const [, kind, id, sub, subId] = match;
+    const now = new Date().toISOString();
+    const problems = (field: string, message: string) =>
+      apiError(422, "Validation failed", { [field]: [message] });
+
+    if (kind === "staff") {
+      const found = state.staff.find((row) => row.id === id);
+      // Each assignment says whether the user may change it, as the API does:
+      // not their own, not in a branch where they lack staff:edit, not a
+      // member who holds more.
+      const present = (row: StaffMember): StaffMember => ({
+        ...row,
+        branches: row.branches.map((a) => {
+          const reason: StaffAssignment["reason"] =
+            row.id === user.id
+              ? "self"
+              : state.noStaffEdit.has(a.branch.id)
+                ? "not_in_branch"
+                : state.holdsMore.has(row.id)
+                  ? "holds_more"
+                  : null;
+          return { ...a, editable: reason === null, reason };
+        }),
+      });
+      if (sub === "branches") {
+        if (!found) {
+          return apiError(404, "not found");
+        }
+        const where = state.branchList.find((b) => b.id === subId);
+        if (!where || state.noStaffEdit.has(subId ?? "")) {
+          return apiError(403, "forbidden");
+        }
+        if (id === user.id) {
+          return problems("role_id", "you cannot change your own role");
+        }
+        const has = found.branches.find((a) => a.branch.id === subId);
+        if (call.method === "PUT") {
+          const roleId = (call.body as { role_id?: string } | undefined)
+            ?.role_id;
+          const chosen = state.roles.find((r) => r.id === roleId);
+          if (!chosen) {
+            return problems("role_id", "does not exist");
+          }
+          if (state.holdsMore.has(found.id) && has) {
+            return problems("role_id", "holds a permission you do not hold");
+          }
+          if (chosen.permissions.some((p) => !state.held.includes(p))) {
+            return problems("role_id", "grants a permission you do not hold");
+          }
+          if (state.lockout.has(found.id)) {
+            return problems(
+              "role_id",
+              "would leave nobody able to manage roles and staff",
+            );
+          }
+          const next: StaffAssignment = {
+            branch: where,
+            role: { id: chosen.id, name: chosen.name },
+            version: (has?.version ?? 0) + 1,
+            editable: true,
+            reason: null,
+          };
+          found.branches = [
+            ...found.branches.filter((a) => a.branch.id !== subId),
+            next,
+          ].sort((a, b) => a.branch.code.localeCompare(b.branch.code));
+          return json(200, {
+            data: {
+              staff_id: found.id,
+              branch_id: where.id,
+              role: next.role,
+              version: next.version,
+            },
+          });
+        }
+        if (call.method === "DELETE") {
+          if (!has) {
+            return apiError(404, "not found");
+          }
+          if (state.holdsMore.has(found.id)) {
+            return problems("role_id", "holds a permission you do not hold");
+          }
+          if (state.lockout.has(found.id)) {
+            return problems(
+              "role_id",
+              "would leave nobody able to manage roles and staff",
+            );
+          }
+          found.branches = found.branches.filter((a) => a.branch.id !== subId);
+          return json(200, {
+            data: { staff_id: found.id, branch_id: where.id },
+          });
+        }
+        return apiError(405, "method not allowed");
+      }
+      if (id === undefined && call.method === "GET") {
+        const ids = url.searchParams.get("ids");
+        if (ids !== null) {
+          const wanted = ids.split(",");
+          return json(200, {
+            data: state.staff
+              .filter((row) => wanted.includes(row.id))
+              .map(present),
+          });
+        }
+        let rows = [...state.staff];
+        type Filter = {
+          field?: string;
+          operator: string;
+          value: unknown;
+        };
+        const filters = JSON.parse(
+          url.searchParams.get("filters") ?? "[]",
+        ) as Filter[];
+        for (const filter of filters) {
+          if (filter.operator === "or" && Array.isArray(filter.value)) {
+            const words = (filter.value as Filter[]).map((f) =>
+              String(f.value).toLowerCase(),
+            );
+            rows = rows.filter((row) =>
+              words.some(
+                (w) =>
+                  row.name.toLowerCase().includes(w) ||
+                  row.email.toLowerCase().includes(w),
+              ),
+            );
+          } else if (filter.field === "is_active" && filter.operator === "eq") {
+            rows = rows.filter((row) => row.is_active === filter.value);
+          } else {
+            return apiError(422, "Validation failed", {
+              filters: ["unknown field"],
+            });
+          }
+        }
+        const sorts = (url.searchParams.get("sort") ?? "name").split(",");
+        const sortable = [
+          "name",
+          "email",
+          "is_active",
+          "created_at",
+          "updated_at",
+        ];
+        if (sorts.some((sort) => !sortable.includes(sort.replace(/^-/, "")))) {
+          return apiError(422, "Validation failed", {
+            sort: ["unknown field"],
+          });
+        }
+        rows.sort((a, b) => {
+          for (const sort of sorts) {
+            const desc = sort.startsWith("-");
+            const key = (desc ? sort.slice(1) : sort) as "name" | "email";
+            const result = String(a[key]).localeCompare(String(b[key]));
+            if (result !== 0) {
+              return desc ? -result : result;
+            }
+          }
+          return a.id.localeCompare(b.id);
+        });
+        const perPage = Number(url.searchParams.get("per_page") ?? 20);
+        const page = Number(url.searchParams.get("page") ?? 1);
+        return json(200, {
+          data: rows.slice((page - 1) * perPage, page * perPage).map(present),
+          total: rows.length,
+        });
+      }
+      if (id !== undefined && call.method === "GET") {
+        return found
+          ? json(200, { data: present(found) })
+          : apiError(404, "not found");
+      }
+      if (id !== undefined && call.method === "PATCH") {
+        const body = (call.body ?? {}) as Record<string, unknown>;
+        const errors: Record<string, string[]> = {};
+        if (body["version"] === undefined || body["version"] === null) {
+          errors["version"] = ["is required"];
+        }
+        if ("name" in body) {
+          const name =
+            typeof body["name"] === "string" ? body["name"].trim() : "";
+          if (name === "") {
+            errors["name"] = ["is required"];
+          } else if ([...name].length > 100) {
+            errors["name"] = ["must be at most 100 characters"];
+          }
+        }
+        if (Object.keys(errors).length > 0) {
+          return apiError(422, "Validation failed", errors);
+        }
+        if (body["is_active"] === false && id === user.id) {
+          return problems("is_active", "you cannot deactivate yourself");
+        }
+        if (!found) {
+          return apiError(404, "not found");
+        }
+        if (found.version !== body["version"]) {
+          return apiError(409, "record was changed by someone else");
+        }
+        if (
+          typeof body["is_active"] === "boolean" &&
+          body["is_active"] !== found.is_active
+        ) {
+          if (state.holdsMore.has(found.id)) {
+            return problems("is_active", "holds a permission you do not hold");
+          }
+          if (body["is_active"] === false && state.lockout.has(found.id)) {
+            return problems(
+              "is_active",
+              "would leave nobody able to manage roles and staff",
+            );
+          }
+          found.is_active = body["is_active"];
+        }
+        if (typeof body["name"] === "string") {
+          found.name = body["name"].trim();
+        }
+        found.version += 1;
+        found.updated_at = now;
+        return json(200, { data: present(found) });
+      }
+      return apiError(405, "method not allowed");
+    }
+
+    // invitations
+    const found = state.invitations.find((row) => row.id === id);
+    if (id === undefined && call.method === "GET") {
+      const ids = url.searchParams.get("ids");
+      if (ids !== null) {
+        const wanted = ids.split(",");
+        return json(200, {
+          data: state.invitations.filter((row) => wanted.includes(row.id)),
+        });
+      }
+      const wanted = (
+        JSON.parse(url.searchParams.get("filters") ?? "[]") as {
+          field?: string;
+          operator: string;
+          value: unknown;
+        }[]
+      ).find((f) => f.field === "status" && f.operator === "eq")?.value;
+      const rows = state.invitations
+        .filter((row) => wanted === undefined || row.status === wanted)
+        .sort((a, b) => b.created_at.localeCompare(a.created_at));
+      const perPage = Number(url.searchParams.get("per_page") ?? 20);
+      const page = Number(url.searchParams.get("page") ?? 1);
+      return json(200, {
+        data: rows.slice((page - 1) * perPage, page * perPage),
+        total: rows.length,
+      });
+    }
+    const throttled = () =>
+      state.sent >= state.invitationLimit
+        ? apiError(429, "too many attempts", undefined, {
+            "Retry-After": "1800",
+          })
+        : undefined;
+    if (id === undefined && call.method === "POST") {
+      const body = (call.body ?? {}) as Record<string, string>;
+      const errors: Record<string, string[]> = {};
+      if (!body["email"]?.includes("@")) {
+        errors["email"] = ["must be a valid email address"];
+      }
+      if (!body["name"]?.trim()) {
+        errors["name"] = ["is required"];
+      }
+      if (Object.keys(errors).length > 0) {
+        return apiError(422, "Validation failed", errors);
+      }
+      const limited = throttled();
+      if (limited) {
+        return limited;
+      }
+      const where = state.branchList.find((b) => b.id === body["branch_id"]);
+      if (!where || state.noStaffEdit.has(where.id)) {
+        return apiError(403, "forbidden");
+      }
+      const chosen = state.roles.find((r) => r.id === body["role_id"]);
+      if (!chosen) {
+        return problems("role_id", "does not exist");
+      }
+      if (chosen.permissions.some((p) => !state.held.includes(p))) {
+        return problems("role_id", "grants a permission you do not hold");
+      }
+      const email = (body["email"] ?? "").trim().toLowerCase();
+      if (state.staff.some((s) => s.email === email)) {
+        return problems("email", "already exists");
+      }
+      if (
+        state.invitations.some(
+          (i) =>
+            i.email === email &&
+            (i.status === "pending" || i.status === "expired"),
+        )
+      ) {
+        return problems("email", "already invited");
+      }
+      state.sent += 1;
+      const row: Invitation = {
+        id: `0194a8f0-0000-7000-8000-0000000000f${state.invitations.length.toString(16)}`,
+        email,
+        name: (body["name"] ?? "").trim(),
+        branch: { id: where.id, code: where.code, name: where.name },
+        role: { id: chosen.id, name: chosen.name },
+        status: "pending",
+        invited_by: { id: user.id, name: user.name },
+        expires_at: "2026-12-30T09:00:00Z",
+        accepted_at: null,
+        revoked_at: null,
+        version: 1,
+        created_at: now,
+      };
+      state.invitations.push(row);
+      return json(201, { data: row });
+    }
+    if (id !== undefined && (call.method === "DELETE" || sub === "resend")) {
+      if (!found) {
+        return apiError(404, "not found");
+      }
+      if (found.status === "accepted" || found.status === "revoked") {
+        return apiError(409, "invitation is no longer open");
+      }
+      if (found.id === invitation.big) {
+        return problems("id", "holds a permission you do not hold");
+      }
+      if (sub === "resend") {
+        const limited = throttled();
+        if (limited) {
+          return limited;
+        }
+        state.sent += 1;
+        found.status = "pending";
+        found.version += 1;
+        found.expires_at = "2026-12-31T09:00:00Z";
+      } else {
+        found.status = "revoked";
+        found.revoked_at = now;
+        found.version += 1;
+      }
+      return json(200, { data: found });
+    }
+    return apiError(405, "method not allowed");
+  };
+
   const fetchMock = vi.fn(async (input: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
     const call: Call = {
@@ -2156,6 +2726,7 @@ export function installFakeApi({ signedIn = false } = {}) {
     return (
       suppliersApi(call) ??
       rolesApi(call) ??
+      staffApi(call) ??
       stockApi(call) ??
       categoriesApi(call) ??
       uploadsApi(call) ??

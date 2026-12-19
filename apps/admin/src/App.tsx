@@ -24,6 +24,7 @@ import { Header, Sider } from "./layout";
 import { DashboardPage } from "./pages/dashboard";
 import { ForgotPasswordPage } from "./pages/auth/forgot-password";
 import { LoginPage } from "./pages/auth/login";
+import { AcceptInvitationPage } from "./pages/auth/accept-invitation";
 import { ResetPasswordPage } from "./pages/auth/reset-password";
 import { ProfilePage } from "./pages/profile";
 import {
@@ -31,6 +32,7 @@ import {
   dashboardIcon,
   productIcon,
   roleIcon,
+  staffIcon,
   stockIcon,
   supplierIcon,
 } from "./icons";
@@ -42,6 +44,8 @@ import { ProductListPage } from "./pages/products/list";
 import { RoleCreatePage } from "./pages/roles/create";
 import { RoleEditPage } from "./pages/roles/edit";
 import { RoleListPage } from "./pages/roles/list";
+import { StaffEditPage } from "./pages/staff/edit";
+import { StaffListPage } from "./pages/staff/list";
 import { StockListPage } from "./pages/stock/list";
 import { SupplierListPage } from "./pages/suppliers/list";
 import { createAccessControlProvider } from "./providers/access-control";
@@ -156,6 +160,12 @@ export default function App() {
                 meta: { label: "Suppliers", icon: supplierIcon },
               },
               {
+                name: "staff",
+                list: "/b/:branch/staff",
+                edit: "/b/:branch/staff/:id/edit",
+                meta: { label: "Staff", icon: staffIcon },
+              },
+              {
                 name: "roles",
                 list: "/b/:branch/roles",
                 create: "/b/:branch/roles/new",
@@ -225,6 +235,19 @@ export default function App() {
                     element={guard("suppliers", "list", <SupplierListPage />)}
                   />
                   <Route
+                    path="staff"
+                    element={guard("staff", "list", <StaffListPage />)}
+                  />
+                  <Route
+                    path="staff/:id/edit"
+                    element={guard(
+                      "staff",
+                      "edit",
+                      <StaffEditPage />,
+                      "edit this person",
+                    )}
+                  />
+                  <Route
                     path="roles"
                     element={guard("roles", "list", <RoleListPage />)}
                   />
@@ -262,6 +285,11 @@ export default function App() {
                 ))}
                 <Route path="*" element={<ErrorComponent />} />
               </Route>
+              {/* Open to a signed-in user too: the page tells them to sign out. */}
+              <Route
+                path="/accept-invitation"
+                element={<AcceptInvitationPage />}
+              />
               <Route
                 element={
                   <RequireGuest>

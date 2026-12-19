@@ -147,8 +147,7 @@ export function RoleEditor({ role, reload }: Props) {
   const catalogue = data.catalogue;
   const held = data.held;
   const total = catalogue ? allPermissions(catalogue).length : 0;
-  const locked =
-    catalogue && held ? hasLockedCell(catalogue, selected, held) : false;
+  const locked = catalogue && held ? hasLockedCell(catalogue, held) : false;
 
   function clearProblems() {
     setNameProblem(undefined);
@@ -372,7 +371,7 @@ export function RoleEditor({ role, reload }: Props) {
               {locked ? (
                 <Typography.Paragraph type="secondary" id={lockedLegendId}>
                   <LockIcon /> Locked permissions are ones you do not hold
-                  yourself, so you cannot grant them.
+                  yourself, so you cannot change them.
                 </Typography.Paragraph>
               ) : null}
               {matrixProblem ? (

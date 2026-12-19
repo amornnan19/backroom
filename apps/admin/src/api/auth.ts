@@ -2,6 +2,8 @@ import { request } from "./http";
 import type {
   ChangePasswordRequest,
   ForgotPasswordRequest,
+  InvitationAcceptRequest,
+  InvitationLookup,
   LoginRequest,
   MeResponse,
   PermissionsResponse,
@@ -36,3 +38,13 @@ export const forgotPassword = (body: ForgotPasswordRequest) =>
 
 export const resetPassword = (body: ResetPasswordRequest) =>
   request<void>("POST", `${base}/password/reset`, { body });
+
+// The two public calls of an invitation link. The token goes in the body,
+// never in a path: the access log records paths.
+export const lookupInvitation = (token: string) =>
+  request<{ data: InvitationLookup }>("POST", `${base}/invitations/lookup`, {
+    body: { token },
+  });
+
+export const acceptInvitation = (body: InvitationAcceptRequest) =>
+  request<void>("POST", `${base}/invitations/accept`, { body });

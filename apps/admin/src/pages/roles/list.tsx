@@ -29,7 +29,7 @@ import {
 } from "../../api/errors";
 import type { RequestError } from "../../api/http";
 import { useBranchPath } from "../../branch";
-import { useCatalogue } from "./data";
+import { useCatalogue, useHeldPermissions } from "./data";
 import { deletePath, editPath, Icon, plusPath, searchPath } from "../../icons";
 
 type SearchValues = { name?: string };
@@ -103,6 +103,11 @@ export function RoleListPage() {
   const canEdit = can("roles", "edit");
   const canDelete = can("roles", "delete");
   const permissionCount = useCatalogue().size;
+  // A role that grants a permission the user does not hold cannot be deleted by
+  // them: the server refuses it, so the control is replaced by a note.
+  const held = useHeldPermissions();
+  const lockedFor = (role: Role) =>
+    held !== undefined && role.permissions.some((p) => !held.has(p));
   const create = () => navigate(branchPath("/roles/new"));
   const edit = (id: string) => navigate(branchPath(`/roles/${id}/edit`));
   // Why a delete was refused, shown above the list until it is closed.
@@ -281,6 +286,21 @@ export function RoleListPage() {
         ) {
           setDeleteProblem(
             `“${role.name}” is assigned to staff and cannot be deleted.`,
+          );
+          return;
+        }
+        if (
+          error.statusCode === 409 &&
+          error.message === "role has an open invitation"
+        ) {
+          setDeleteProblem(
+            `“${role.name}” has an open invitation and cannot be deleted.`,
+          );
+          return;
+        }
+        if (error.statusCode === 422 && error.errors?.["permissions"]) {
+          setDeleteProblem(
+            `“${role.name}” grants a permission you do not hold, so you cannot delete it.`,
           );
           return;
         }
@@ -539,19 +559,21 @@ export function RoleListPage() {
                           {canDelete ? (
                             <Button
                               danger
-                              disabled={role.staff_count > 0}
-                              className={`backroom-touch${role.staff_count > 0 ? " backroom-two-line" : ""}`}
+                              disabled={role.staff_count > 0 || lockedFor(role)}
+                              className={`backroom-touch${role.staff_count > 0 || lockedFor(role) ? " backroom-two-line" : ""}`}
                               aria-label={`Delete ${role.name}`}
                               icon={<Icon path={deletePath} outline />}
                               onClick={() => remove(role)}
                             >
                               Delete
-                              {role.staff_count > 0 ? (
+                              {role.staff_count > 0 || lockedFor(role) ? (
                                 <Typography.Text
                                   type="secondary"
                                   className="backroom-menu-reason"
                                 >
-                                  Assigned to staff
+                                  {role.staff_count > 0
+                                    ? "Assigned to staff"
+                                    : "Locked: you do not hold all its permissions"}
                                 </Typography.Text>
                               ) : null}
                             </Button>
@@ -666,6 +688,13 @@ export function RoleListPage() {
                           className="backroom-delete-paused"
                         >
                           In use
+                        </Typography.Text>
+                      ) : lockedFor(role) ? (
+                        <Typography.Text
+                          type="secondary"
+                          className="backroom-delete-paused"
+                        >
+                          Locked
                         </Typography.Text>
                       ) : (
                         <Button

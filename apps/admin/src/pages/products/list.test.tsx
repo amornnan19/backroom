@@ -127,6 +127,7 @@ describe("products list", () => {
       "Products",
       "Stock",
       "Suppliers",
+      "Staff",
       "Roles",
     ]);
     expect(menu.getByRole("link", { name: "Products" })).toHaveAttribute(

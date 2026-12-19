@@ -56,3 +56,20 @@ export function useCatalogue() {
     size: (resources ?? []).reduce((n, r) => n + r.actions.length, 0),
   };
 }
+
+// The permissions the user holds over global data, for a list that locks what
+// they may not change. Undefined until read (and when the read fails: the
+// server refuses what the user may not do either way).
+export function useHeldPermissions(): Set<string> | undefined {
+  const apiUrl = useApiUrl();
+  const { query } = useCustom<BaseRecord, RequestError>({
+    url: `${apiUrl}/auth/permissions`,
+    method: "get",
+    queryOptions: { retry: false },
+    errorNotification: false,
+  });
+  const global = (
+    query.data?.data as unknown as { global_permissions: string[] } | undefined
+  )?.global_permissions;
+  return useMemo(() => (global ? new Set(global) : undefined), [global]);
+}

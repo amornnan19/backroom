@@ -443,11 +443,52 @@ editor reads the catalogue (`GET /permissions`) and the user's
 `global_permissions` (`GET /auth/permissions`) afresh each time it opens. The
 permission matrix is a real table (caption `Permissions`, a row a resource,
 columns List to Delete, then `Other`), or a labelled group a resource below
-576 px. A cell is **locked** (disabled, with `Locked` under it) while it is
-unchecked and not in `global_permissions`: the API refuses to let a role gain a
-permission its editor does not hold, so the page does not offer it; one the
-role already has can be unchecked, and then stays locked. `All` toggles only
-the cells that are not locked.
+576 px. A cell is **locked** (disabled, with `Locked` under it), checked or not,
+when it is not in `global_permissions`: the API refuses to add a permission to
+a role or take one from it unless its editor holds it, so the page does not
+offer either. `All` toggles only the cells that are not locked. In the list, a
+role that grants a permission the user does not hold shows `Locked` in place of
+the trash control (a disabled `Delete` with the reason inside it on a phone),
+because deleting a role removes all its permissions.
+
+## Staff and invitations
+
+`/b/:branch/staff` and `/staff/:id/edit` (`src/pages/staff`), Staff before Roles in
+the sider. The list is the suppliers pattern (a table from 576 px, cards below;
+search by name or email as an `or` group of `contains`, a `Status` select as
+`is_active`, the last rows kept with an error above them when a reload fails),
+with a second section, `Invitations`, below it (`staff:list`), whose own table
+does not touch the address bar. `Invite staff` (`staff:create`) opens a modal;
+field refusals are sentences under their fields, a 403 or a 429 is an alert in
+the modal. `Resend` and `Revoke` are on pending and expired rows (`Revoke` asks
+first). The edit page renames (versioned, with the conflict alert of the role
+editor), has an `Active` switch (deactivating asks first, `Cancel` focused;
+reactivating does not) and `Branches and roles`: one request per change, pending
+on that row only, refusals inline on the row. On one's own page the switch and
+every role is text with one line under it. Each assignment from the API says
+whether the user may change it (`editable`, with a `reason`: `self`,
+`not_in_branch`, `holds_more`); a row that is not editable shows its role as
+text and the reason, with no `Remove`. The page is an Ant Design `Form`: the
+person's name is the heading with the email under it, the email is text (`Email
+cannot be changed.`), and the `Active` switch has its state under it (`Can sign
+in.`). Below 576 px a line above the staff cards says how many invitations are
+pending and takes the user to the section. A refused `Resend` or `Revoke` is a
+sentence under its row or card. Buttons on these pages are at least 40 px tall
+(`backroom-touch`; `Resend` and `Revoke` only on a phone). `Deactivate`,
+`Remove` and `Revoke` share `confirm.tsx`.
+
+`/accept-invitation?token=…` (`src/pages/auth/accept-invitation.tsx`) is outside
+`RequireGuest`: a signed-in user sees `Sign out` instead (no silent switch of
+account). It reads the token from the address into memory, then removes the
+query from the address (`history.replaceState`, `useLinkToken`), looks it up
+(`POST /auth/invitations/lookup`) and sends it in the body of `POST
+/auth/invitations/accept`; the token is in no other request, address or store.
+The reset-password page does the same. A reload therefore finds no token and
+shows the "link is not valid" state. `index.html` sets `<meta name="referrer"
+content="strict-origin">`, so the token, while it is in the address, never
+leaves in a `Referer` header (the API's `Origin` check is unaffected).
+Success goes to `/login?reason=invited`, which shows `Your account is ready.
+Sign in.` Nobody is signed in by accepting.
 
 ## Access control
 
@@ -458,7 +499,7 @@ hook (`src/access.tsx`) answer from it: a Refine resource maps to a permission
 resource (`stock-levels` to `stock`), the dashboard's `list` is `dashboard:show`,
 named actions (`view_cost`, `adjust`) pass through, an unknown resource or
 action is `false`. Branch resources (`stock`, `dashboard`) read `permissions`,
-global ones (products, categories, suppliers, uploads, roles) read
+global ones (products, categories, suppliers, uploads, roles, staff) read
 `global_permissions`. Refine's own `useCan` cache is switched off
 (`queryOptions: { staleTime: 0, gcTime: 0 }`), and `hideIfUnauthorized` is on.
 

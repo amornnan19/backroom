@@ -1888,6 +1888,7 @@ describe("categories", () => {
         "Products",
         "Stock",
         "Suppliers",
+        "Staff",
         "Roles",
       ]);
       for (const item of items) {

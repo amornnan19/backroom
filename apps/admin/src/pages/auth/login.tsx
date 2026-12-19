@@ -16,7 +16,9 @@ export function LoginPage() {
   const { params } = useParsed();
   const { search } = useLocation();
   const to = readTo(params?.to, search);
-  const expired = new URLSearchParams(search).get("reason") === "expired";
+  const reason = new URLSearchParams(search).get("reason");
+  const expired = reason === "expired";
+  const invited = reason === "invited";
 
   const [form] = Form.useForm<Values>();
   const passwordRef = useRef<InputRef>(null);
@@ -59,6 +61,15 @@ export function LoginPage() {
           type="info"
           showIcon
           message="Your session has ended. Sign in again."
+          style={{ marginBottom: 16 }}
+        />
+      )}
+      {invited && (
+        <Alert
+          type="success"
+          role="status"
+          showIcon
+          message="Your account is ready. Sign in."
           style={{ marginBottom: 16 }}
         />
       )}

@@ -36,6 +36,7 @@ const resources: Record<
   suppliers: { permission: "suppliers", scope: "global" },
   uploads: { permission: "uploads", scope: "global" },
   roles: { permission: "roles", scope: "global" },
+  staff: { permission: "staff", scope: "global" },
 };
 
 // Whether the permissions grant `action` on `resource`. The actions are
