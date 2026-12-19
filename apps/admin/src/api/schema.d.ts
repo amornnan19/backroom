@@ -469,6 +469,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/products/bulk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create several products with their variants
+         * @description `createMany` of the data provider, for products only. `items` holds 1
+         *     to 500 bodies of `createProduct`, each validated exactly like it. One
+         *     transaction writes everything: any refusal rolls all of it back, and
+         *     nothing is created. Every offending entry is reported, keyed by its
+         *     0-based position: `items.<i>.<field>`, and `items.<i>.variants.<j>.sku`
+         *     for a variant. A SKU used twice in the batch is `already exists` on the
+         *     later entry; a SKU, category or image that the database refuses is
+         *     reported on the entry that holds it. `items` empty or missing is 422
+         *     `is required`, more than 500 is 422 `must have at most 500 items`,
+         *     checked before any SQL. The body is limited to 4 MiB (413) and must arrive
+         *     within a minute (408 `request timeout`). Errors come in two phases: every
+         *     validation error of every item is reported first; the database is asked
+         *     only when all items are valid, and then every database refusal is
+         *     reported together.
+         */
+        post: operations["createProducts"];
+        /**
+         * Delete several draft products
+         * @description `deleteMany` of the data provider, for products only. Every product
+         *     must be a draft with no stock or order history; its variants go with it.
+         *     Errors are keyed `ids.<i>`: `is not valid`, `is repeated`, `does not
+         *     exist`, `is not a draft` and `has stock or order history`. Every
+         *     offending entry is reported together, and any refusal rolls everything
+         *     back. `ids` holds 1 to 500 entries (422 otherwise, before any SQL); the
+         *     body is limited to 4 MiB (413) and must arrive within a minute (408
+         *     `request timeout`). Errors come in two phases: `is not valid` and `is
+         *     repeated` for every entry first; the database is asked only when all
+         *     are valid, and then every database refusal is reported together.
+         */
+        delete: operations["deleteProducts"];
+        options?: never;
+        head?: never;
+        /**
+         * Change the status or the price of several products
+         * @description `updateMany` of the data provider, for products only. `variables` holds
+         *     at least one of `status`, `price` (integer satang, 0 to
+         *     99,999,999,999) and `price_percent` (a number from -99 to 1000 with at
+         *     most two decimals; the new price is `round(price * (100 + price_percent)
+         *     / 100)`, halves away from zero). `price` and `price_percent` together
+         *     are 422 on `variables.price_percent`. No `version` is sent: every listed
+         *     product's `version` and `updated_at` move on by one, a product whose
+         *     values do not change included, so an open edit page meets a conflict on
+         *     its next save. Variants are not touched. One transaction; the products
+         *     are locked in ascending id order whatever the order of `ids`. Errors are
+         *     keyed `ids.<i>` with a 0-based `i`: `is not valid`, `is repeated`,
+         *     `does not exist`, `price is too large` (the new price is above
+         *     99,999,999,999) and `would make a variant price negative`. Any refusal
+         *     rolls everything back. `ids` holds 1 to 500 entries (422 otherwise,
+         *     before any SQL); the body is limited to 4 MiB (413) and must arrive
+         *     within a minute (408 `request timeout`). Errors come in two phases:
+         *     every validation error of every entry is reported first (`is not
+         *     valid`, `is repeated`, the `variables` errors); the database is asked
+         *     only when all are valid, and then every database refusal is reported
+         *     together.
+         */
+        patch: operations["updateProducts"];
+        trace?: never;
+    };
     "/api/v1/products/{id}": {
         parameters: {
             query?: never;
@@ -951,6 +1020,31 @@ export interface components {
         /** @description Many mode (`ids`). */
         ProductMany: {
             data: components["schemas"]["ProductListItem"][];
+        };
+        ProductBulkResponse: {
+            data: components["schemas"]["Product"][];
+        };
+        ProductBulkCreate: {
+            items: components["schemas"]["ProductCreate"][];
+        };
+        /** @description At least one of the three; `price` and `price_percent` cannot be combined. */
+        ProductBulkVariables: {
+            /** @enum {string} */
+            status?: "draft" | "active" | "archived";
+            /**
+             * Format: int64
+             * @description Satang, 0 to 99,999,999,999.
+             */
+            price?: number;
+            /** @description A number with at most two decimals; `-10` lowers every price by 10 %. */
+            price_percent?: number;
+        };
+        ProductBulkUpdate: {
+            ids: string[];
+            variables: components["schemas"]["ProductBulkVariables"];
+        };
+        ProductBulkDelete: {
+            ids: string[];
         };
         ProductVariantInput: {
             /**
@@ -2194,6 +2288,132 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             405: components["responses"]["MethodNotAllowed"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    createProducts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductBulkCreate"];
+            };
+        };
+        responses: {
+            /** @description The created products, with their variants, in the order of the request. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductBulkResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            405: components["responses"]["MethodNotAllowed"];
+            408: components["responses"]["RequestTimeout"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    deleteProducts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductBulkDelete"];
+            };
+        };
+        responses: {
+            /** @description The deleted products as they were, with their variants, in the order of `ids`. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductBulkResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            405: components["responses"]["MethodNotAllowed"];
+            408: components["responses"]["RequestTimeout"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    updateProducts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductBulkUpdate"];
+            };
+        };
+        responses: {
+            /** @description The products after the change, with their variants, in the order of `ids`. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductBulkResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            405: components["responses"]["MethodNotAllowed"];
+            408: components["responses"]["RequestTimeout"];
             413: components["responses"]["PayloadTooLarge"];
             415: components["responses"]["UnsupportedMediaType"];
             422: components["responses"]["Validation"];

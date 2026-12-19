@@ -829,12 +829,208 @@ export function installFakeApi({ signedIn = false } = {}) {
       : apiError(404, "not found");
   };
 
+  // The bulk routes of the products (apps/api/internal/products/bulk.go): at
+  // most 500 entries, all-or-nothing, errors keyed by position (`items.<i>.<f>`,
+  // `ids.<i>`), the same rules as the single routes, and no version.
+  const bulkApi = async (call: Call): Promise<Response> => {
+    const body = (call.body ?? {}) as Record<string, unknown>;
+    const refuse = (errors: Record<string, string[]>) =>
+      apiError(422, "Validation failed", errors);
+    const uuid =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    const list = (key: "items" | "ids"): unknown[] | Response => {
+      const given = body[key];
+      if (!Array.isArray(given) || given.length === 0) {
+        return refuse({ [key]: ["is required"] });
+      }
+      return given.length > 500
+        ? refuse({ [key]: ["must have at most 500 items"] })
+        : given;
+    };
+    const present = (row: Product): Product => ({
+      ...row,
+      category: {
+        id: row.category.id,
+        name:
+          state.categories.find((item) => item.id === row.category.id)?.name ??
+          "",
+      },
+      variant_count: row.variants.length,
+      variants: [...row.variants].sort((a, b) => a.sku.localeCompare(b.sku)),
+    });
+
+    if (call.method === "POST") {
+      const items = list("items");
+      if (items instanceof Response) {
+        return items;
+      }
+      const before = state.products.length;
+      const created: Product[] = [];
+      const errors: Record<string, string[]> = {};
+      for (const [i, item] of items.entries()) {
+        // The same rules as the single route: it is asked to create the item.
+        const answer = await productsApi({
+          ...call,
+          path: "/api/v1/products",
+          body: item,
+        });
+        const parsed = (await answer?.json()) as {
+          data?: Product;
+          errors?: Record<string, string[]>;
+        };
+        if (answer?.status === 201 && parsed.data) {
+          created.push(parsed.data);
+          continue;
+        }
+        for (const [field, messages] of Object.entries(parsed.errors ?? {})) {
+          errors[`items.${i}.${field}`] = messages;
+        }
+      }
+      if (Object.keys(errors).length > 0) {
+        state.products.length = before; // all or nothing
+        return refuse(errors);
+      }
+      return json(201, { data: created });
+    }
+
+    const ids = list("ids");
+    if (ids instanceof Response) {
+      return ids;
+    }
+    const errors: Record<string, string[]> = {};
+    const seen = new Set<string>();
+    ids.forEach((raw, i) => {
+      if (typeof raw !== "string" || !uuid.test(raw)) {
+        errors[`ids.${i}`] = ["is not valid"];
+      } else if (seen.has(raw)) {
+        errors[`ids.${i}`] = ["is repeated"];
+      } else {
+        seen.add(raw);
+      }
+    });
+    const wanted = ids as string[];
+
+    if (call.method === "PATCH") {
+      const variables = (body["variables"] ?? {}) as Record<string, unknown>;
+      const maxMoney = 99_999_999_999;
+      let status: string | undefined;
+      let price: number | undefined;
+      let hundredths: bigint | undefined;
+      if (Object.keys(variables).length === 0) {
+        errors["variables"] = ["is required"];
+      }
+      if ("status" in variables) {
+        if (
+          !["draft", "active", "archived"].includes(String(variables["status"]))
+        ) {
+          errors["variables.status"] = ["must be draft, active or archived"];
+        } else {
+          status = String(variables["status"]);
+        }
+      }
+      if ("price" in variables) {
+        const given = variables["price"];
+        if (
+          typeof given !== "number" ||
+          !Number.isInteger(given) ||
+          given < 0
+        ) {
+          errors["variables.price"] = ["must be 0 or more"];
+        } else if (given > maxMoney) {
+          errors["variables.price"] = ["is too large"];
+        } else {
+          price = given;
+        }
+      }
+      if ("price_percent" in variables) {
+        const given = variables["price_percent"];
+        if ("price" in variables) {
+          errors["variables.price_percent"] = ["cannot be combined with price"];
+        } else if (
+          typeof given !== "number" ||
+          !/^-?\d+(\.\d{1,2})?$/.test(String(given))
+        ) {
+          errors["variables.price_percent"] = [
+            "must be a number with at most two decimals",
+          ];
+        } else if (given < -99 || given > 1000) {
+          errors["variables.price_percent"] = ["must be between -99 and 1000"];
+        } else {
+          hundredths = BigInt(Math.round(given * 100));
+        }
+      }
+      if (Object.keys(errors).length > 0) {
+        return refuse(errors);
+      }
+      const targets = wanted.map((id) =>
+        state.products.find((row) => row.id === id),
+      );
+      // Halves go away from zero: prices are never negative, so up.
+      const priceOf = (row: Product) =>
+        price ??
+        (hundredths === undefined
+          ? row.price
+          : Number(
+              (BigInt(row.price) * (10000n + hundredths) + 5000n) / 10000n,
+            ));
+      targets.forEach((row, i) => {
+        if (!row) {
+          errors[`ids.${i}`] = ["does not exist"];
+        } else if (priceOf(row) > maxMoney) {
+          errors[`ids.${i}`] = ["price is too large"];
+        } else if (row.variants.some((v) => priceOf(row) + v.price_delta < 0)) {
+          errors[`ids.${i}`] = ["would make a variant price negative"];
+        }
+      });
+      if (Object.keys(errors).length > 0) {
+        return refuse(errors);
+      }
+      const now = new Date().toISOString();
+      const done = targets.map((row) => {
+        const changed = row!;
+        changed.price = priceOf(changed);
+        changed.status = (status ?? changed.status) as Product["status"];
+        changed.version += 1;
+        changed.updated_at = now;
+        return present(changed);
+      });
+      return json(200, { data: done });
+    }
+
+    if (call.method === "DELETE") {
+      if (Object.keys(errors).length > 0) {
+        return refuse(errors);
+      }
+      const targets = wanted.map((id) =>
+        state.products.find((row) => row.id === id),
+      );
+      targets.forEach((row, i) => {
+        if (!row) {
+          errors[`ids.${i}`] = ["does not exist"];
+        } else if (row.status !== "draft") {
+          errors[`ids.${i}`] = ["is not a draft"];
+        } else if (row.variants.some((v) => state.variantsInUse.has(v.id))) {
+          errors[`ids.${i}`] = ["has stock or order history"];
+        }
+      });
+      if (Object.keys(errors).length > 0) {
+        return refuse(errors);
+      }
+      const gone = new Set(wanted);
+      state.products = state.products.filter((row) => !gone.has(row.id));
+      return json(200, { data: targets.map((row) => present(row!)) });
+    }
+    return apiError(405, "method not allowed");
+  };
+
   // The products endpoints as the API serves them (apps/api/internal/products):
   // list with the filters and sorts the screen uses, `ids`, a single product
   // with its variants, create and a partial versioned update with the same
   // validation and messages, variants as the complete new set, the in-use
   // refusal for a variant with history, and a delete of drafts only.
-  const productsApi = (call: Call): Response | undefined => {
+  const productsApi = (
+    call: Call,
+  ): Response | Promise<Response> | undefined => {
     const url = new URL(call.path, "http://fake.test");
     const match = /^\/api\/v1\/products(?:\/([^/]+))?$/.exec(url.pathname);
     if (!match) {
@@ -849,6 +1045,9 @@ export function installFakeApi({ signedIn = false } = {}) {
     const id = match[1];
     const rows = state.products;
     const found = rows.find((row) => row.id === id);
+    if (id === "bulk") {
+      return bulkApi(call);
+    }
     const now = new Date().toISOString();
     const categoryName = (categoryId: string) =>
       state.categories.find((row) => row.id === categoryId)?.name ?? "";

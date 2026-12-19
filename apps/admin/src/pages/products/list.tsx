@@ -1,7 +1,9 @@
 import { getDefaultSortOrder, useTable } from "@refinedev/antd";
 import {
   useDelete,
+  useDeleteMany,
   useInvalidate,
+  useUpdateMany,
   type CrudFilter,
   type CrudSort,
 } from "@refinedev/core";
@@ -10,6 +12,7 @@ import {
   App as AntdApp,
   Button,
   Card,
+  Checkbox,
   Drawer,
   Empty,
   Grid,
@@ -52,6 +55,15 @@ import {
   searchPath,
 } from "../../icons";
 import { formatBaht } from "../../money";
+import {
+  BulkBar,
+  count as productCount,
+  failureOf,
+  FailureAlert,
+  type BulkAction,
+  type Chosen,
+  type Failure,
+} from "./bulk";
 import { useCategoryChoices } from "./categories";
 import { FilterPanel } from "./filter-panel";
 import {
@@ -64,6 +76,7 @@ import {
   type ListFilters,
 } from "./filters";
 import { statuses } from "./model";
+import { PriceModal, type PriceChange } from "./price-modal";
 import { mergeSorters, sortSummary, type TableSorter } from "./sorters";
 
 // The product's image at 40 by 40 px, or a neutral block when it has none. It
@@ -204,6 +217,15 @@ function LinkButton({
 export function ProductListPage() {
   const { notification } = AntdApp.useApp();
   const { mutateAsync: deleteOne } = useDelete<ProductListItem, RequestError>();
+  const { mutateAsync: deleteMany } = useDeleteMany<
+    ProductListItem,
+    RequestError
+  >();
+  const { mutateAsync: updateMany } = useUpdateMany<
+    ProductListItem,
+    RequestError
+  >();
+  const { modal } = AntdApp.useApp();
   const invalidate = useInvalidate();
   const navigate = useNavigate();
   const screens = Grid.useBreakpoint();
@@ -403,6 +425,109 @@ export function ProductListPage() {
   const restored = rows.length - loadedRows.length;
   const count = (loaded?.total ?? 0) + restored;
 
+  // Bulk actions: the products chosen (kept across pages and sorts; cleared
+  // when the search or the filters change), and what the bulk request that is
+  // on its way is doing.
+  const [chosen, setChosen] = useState<Record<string, Chosen>>({});
+  const chosenList = Object.values(chosen);
+  const filterKey = JSON.stringify(filters);
+  const [chosenFor, setChosenFor] = useState(filterKey);
+  if (filterKey !== chosenFor) {
+    setChosenFor(filterKey);
+    setChosen({});
+  }
+  const [busy, setBusy] = useState<BulkAction>();
+  const [priceOpen, setPriceOpen] = useState(false);
+  const [priceFailure, setPriceFailure] = useState<Failure>();
+  const [bulkFailure, setBulkFailure] = useState<Failure>();
+  // A bulk delete in its undo window or on its way: the ids it was asked for.
+  // `total` is the number of products the list had when it started: Refine's
+  // optimistic update takes one off the total, not one for each id, so the
+  // pager shows this until the delete has finished or been undone.
+  const [bulk, setBulk] = useState<{
+    ids: string[];
+    phase: "undo" | "sending";
+    total: number;
+  }>();
+  const bulkCancel = useRef<(() => void) | undefined>(undefined);
+  const bulkTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  useEffect(() => () => clearTimeout(bulkTimer.current), []);
+  const bulkIds = new Set(bulk?.ids);
+  const shownTotal = bulk?.total ?? count;
+  const isDeleting = (id: string) =>
+    pending[id] !== undefined || bulkIds.has(id);
+  // A single-row delete is pending (a bulk delete puts its rows in `pending`
+  // too, so it is told apart by `bulk`).
+  const rowDeleting = bulk === undefined && Object.keys(pending).length > 0;
+  const locked = (id: string) => busy !== undefined || isDeleting(id);
+  // A row's own Delete waits while a bulk request or a bulk delete is on.
+  const deletePaused = busy !== undefined || bulk !== undefined;
+
+  // Focus goes to the first checkbox of the list after the control that had it
+  // has gone (Clear selection, the bar after an action, Undo): never <body>.
+  // The effect below runs after the render that removed the control. While a
+  // bulk delete is on its way every checkbox is disabled, and a disabled one
+  // cannot take focus: the list itself takes it then.
+  const [listBox, setListBox] = useState<HTMLDivElement | null>(null);
+  const focusPending = useRef(false);
+  useEffect(() => {
+    if (!focusPending.current || listBox === null) {
+      return;
+    }
+    const target = listBox.querySelector<HTMLInputElement>(
+      ".ant-table-thead input[type=checkbox], .backroom-cards input[type=checkbox]:not(:disabled)",
+    );
+    if (target || bulk !== undefined) {
+      focusPending.current = false;
+      (target && !target.disabled ? target : listBox).focus();
+    }
+  });
+  function focusSelect() {
+    focusPending.current = true;
+  }
+  function pick(keys: React.Key[], picked: ProductListItem[]) {
+    setChosen((previous) => {
+      const next: Record<string, Chosen> = {};
+      for (const key of keys) {
+        const id = String(key);
+        const row =
+          picked.find((item) => item?.id === id) ??
+          rows.find((item) => item.id === id);
+        const item = row
+          ? { id, name: row.name, status: row.status }
+          : previous[id];
+        if (item) {
+          next[id] = item;
+        }
+      }
+      return next;
+    });
+  }
+
+  function toggle(product: ProductListItem, on: boolean) {
+    setChosen((previous) => {
+      const next = { ...previous };
+      if (on) {
+        next[product.id] = {
+          id: product.id,
+          name: product.name,
+          status: product.status,
+        };
+      } else {
+        delete next[product.id];
+      }
+      return next;
+    });
+  }
+
+  function clearSelection() {
+    setChosen({});
+    setBulkFailure(undefined);
+    focusSelect();
+  }
+
   function settle(id: string) {
     clearTimeout(timers.current[id]);
     delete timers.current[id];
@@ -423,6 +548,9 @@ export function ProductListPage() {
 
   function remove(product: ProductListItem) {
     const id = product.id;
+    if (bulk !== undefined) {
+      return;
+    }
     if (Object.keys(pending).length > 0) {
       overlapped.current.add(id);
       Object.keys(pending).forEach((other) => overlapped.current.add(other));
@@ -462,6 +590,11 @@ export function ProductListPage() {
     })
       .then(() => {
         settle(id);
+        setChosen((previous) => {
+          const rest = { ...previous };
+          delete rest[id];
+          return rest;
+        });
         refresh();
         notification.success({
           key: `product-deleted-${id}`,
@@ -498,6 +631,153 @@ export function ProductListPage() {
           message: "Could not delete product",
           description: failureMessage(error, "Try again."),
         });
+      });
+  }
+
+  // Change price and Archive: one `updateMany`, pessimistic. Done: the
+  // selection goes, the list reloads. Refused: `onFail` shows why.
+  async function changeMany(
+    action: "price" | "archive",
+    values: PriceChange | { status: "archived" },
+    sent: Chosen[],
+    done: string,
+    title: string,
+    onFail: (failure: Failure) => void,
+  ) {
+    setBulkFailure(undefined);
+    setBusy(action);
+    try {
+      await updateMany({
+        resource: "products",
+        ids: sent.map((item) => item.id),
+        values,
+        mutationMode: "pessimistic",
+        // Not refetched after every outcome: a 401 would refetch the list into
+        // a second sign-out.
+        invalidates: [],
+        successNotification: false,
+        errorNotification: false,
+      });
+      setChosen({});
+      setPriceOpen(false);
+      focusSelect();
+      refresh();
+      notification.success({ key: `product-bulk-${action}`, message: done });
+    } catch (error) {
+      if (!isRequestError(error) || error.statusCode === 401) {
+        return; // a 401 ends the session (Refine's `onError`)
+      }
+      onFail(failureOf(error, sent, title));
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  function changePrice(change: PriceChange) {
+    setPriceFailure(undefined);
+    void changeMany(
+      "price",
+      change,
+      chosenList,
+      `Changed the price of ${productCount(chosenList.length)}.`,
+      "Nothing was changed.",
+      setPriceFailure,
+    );
+  }
+
+  function archive() {
+    const sent = chosenList;
+    modal.confirm({
+      title: `Archive ${productCount(sent.length)}?`,
+      content: "They stay in the list with the status Archived.",
+      okText: "Archive",
+      cancelText: "Cancel",
+      autoFocusButton: "cancel",
+      onOk: () => {
+        void changeMany(
+          "archive",
+          { status: "archived" },
+          sent,
+          `Archived ${productCount(sent.length)}.`,
+          "Nothing was archived.",
+          setBulkFailure,
+        );
+      },
+    });
+  }
+
+  function endBulk(ids: string[]) {
+    clearTimeout(bulkTimer.current);
+    bulkCancel.current = undefined;
+    setBulk(undefined);
+    setBusy(undefined);
+    setPending((current) => {
+      const rest = { ...current };
+      ids.forEach((id) => delete rest[id]);
+      return rest;
+    });
+  }
+
+  // Delete follows the single-row pattern: the products stay where they are,
+  // dimmed, and one Undo takes the whole delete back until the request is
+  // about to leave.
+  function bulkRemove() {
+    const sent = chosenList;
+    const ids = sent.map((item) => item.id);
+    setBulkFailure(undefined);
+    setBusy("delete");
+    setBulk({ ids, phase: "undo", total: count });
+    setPending((current) => {
+      const next = { ...current };
+      rows.forEach((row, index) => {
+        if (ids.includes(row.id)) {
+          next[row.id] = { product: row, index, view, phase: "undo" };
+        }
+      });
+      return next;
+    });
+    deleteMany({
+      resource: "products",
+      ids,
+      mutationMode: "undoable",
+      undoableTimeout: undoWindowMs,
+      invalidates: [],
+      // Giving `onCancel` makes Refine's own countdown silent: the Undo is the
+      // bar's. This runs when Refine starts the window.
+      onCancel: (cancelMutation) => {
+        bulkCancel.current = cancelMutation;
+        bulkTimer.current = setTimeout(() => {
+          bulkCancel.current = undefined;
+          focusSelect();
+          setBulk((current) =>
+            current ? { ...current, phase: "sending" } : current,
+          );
+        }, undoWindowMs - sendingLeadMs);
+      },
+      successNotification: false,
+      errorNotification: false,
+    })
+      .then(() => {
+        endBulk(ids);
+        setChosen({});
+        focusSelect();
+        refresh();
+        notification.success({
+          key: "product-bulk-delete",
+          message: `Deleted ${productCount(ids.length)}.`,
+        });
+      })
+      .catch((error: unknown) => {
+        endBulk(ids);
+        if (!isRequestError(error)) {
+          return; // Undo: the rows are back, nothing was sent
+        }
+        if (error.statusCode === 401) {
+          return; // ends the session (Refine's `onError`)
+        }
+        // The rows were not deleted, and Refine put back what it had seen.
+        refresh();
+        setBulkFailure(failureOf(error, sent, "Nothing was deleted."));
       });
   }
 
@@ -584,7 +864,7 @@ export function ProductListPage() {
 
   // What takes the place of the buttons of a row that is being deleted.
   function undoOrWait(product: ProductListItem) {
-    return pending[product.id]?.phase === "undo" ? (
+    return pending[product.id]?.phase === "undo" && !bulkIds.has(product.id) ? (
       <Button
         // The same height as the buttons it replaces, so the row keeps its height.
         size="middle"
@@ -610,7 +890,7 @@ export function ProductListPage() {
       <span className="backroom-name-cell">
         <Thumbnail image={product.image} />
         <span>
-          {pending[product.id] ? (
+          {isDeleting(product.id) ? (
             // On one line, so the row keeps its height and the rows below
             // stay put.
             <>
@@ -630,6 +910,33 @@ export function ProductListPage() {
   const showFailure = failure && failure.statusCode !== 401;
   const showList = !(showFailure && rows.length === 0);
 
+  const selectedCount = bulk ? bulk.ids.length : chosenList.length;
+  // At 576 px and wider the box is always there; on a phone it is only there
+  // while something is selected.
+  const bar =
+    selectedCount > 0 || !phone ? (
+      <BulkBar
+        selected={selectedCount}
+        phone={phone}
+        hasNonDraft={chosenList.some((item) => item.status !== "draft")}
+        rowDeleting={rowDeleting}
+        selectedDeleting={
+          rowDeleting &&
+          chosenList.some((item) => pending[item.id] !== undefined)
+        }
+        busy={busy}
+        deleting={bulk?.phase}
+        onPrice={() => {
+          setPriceFailure(undefined);
+          setPriceOpen(true);
+        }}
+        onArchive={archive}
+        onDelete={bulkRemove}
+        onUndo={() => bulkCancel.current?.()}
+        onClear={clearSelection}
+      />
+    ) : null;
+
   const sortColumn = (field: string) => ({
     sorter: { multiple: 1 },
     sortDirections: ["ascend" as const, "descend" as const],
@@ -637,7 +944,7 @@ export function ProductListPage() {
   });
 
   return (
-    <div>
+    <div ref={setListBox} tabIndex={-1} style={{ outline: "none" }}>
       <div
         style={{
           display: "flex",
@@ -762,6 +1069,14 @@ export function ProductListPage() {
           />
         </div>
       ) : null}
+      {phone || emptyDatabase ? null : bar}
+      {bulkFailure ? (
+        <FailureAlert
+          failure={bulkFailure}
+          onClose={() => setBulkFailure(undefined)}
+          style={{ marginBottom: 16 }}
+        />
+      ) : null}
       {showFailure ? (
         <Alert
           type="error"
@@ -801,10 +1116,19 @@ export function ProductListPage() {
                   <Card
                     size="small"
                     className={
-                      pending[product.id] ? "backroom-pending-card" : ""
+                      isDeleting(product.id) ? "backroom-pending-card" : ""
                     }
                     title={
                       <span className="backroom-card-title">
+                        <Checkbox
+                          className="backroom-select"
+                          aria-label={`Select ${product.name}`}
+                          checked={chosen[product.id] !== undefined}
+                          disabled={locked(product.id)}
+                          onChange={(event) =>
+                            toggle(product, event.target.checked)
+                          }
+                        />
                         {nameCell(product)}
                         <StatusTag status={product.status} />
                       </span>
@@ -829,7 +1153,7 @@ export function ProductListPage() {
                       </Typography.Text>
                     </div>
                     <div className="backroom-card-actions">
-                      {pending[product.id] ? (
+                      {isDeleting(product.id) ? (
                         undoOrWait(product)
                       ) : (
                         <>
@@ -844,12 +1168,21 @@ export function ProductListPage() {
                           {product.status === "draft" ? (
                             <Button
                               danger
-                              className="backroom-touch"
+                              disabled={deletePaused}
+                              className={`backroom-touch${deletePaused ? " backroom-two-line" : ""}`}
                               aria-label={`Delete ${product.name}`}
                               icon={<Icon path={deletePath} outline />}
                               onClick={() => remove(product)}
                             >
                               Delete
+                              {deletePaused ? (
+                                <Typography.Text
+                                  type="secondary"
+                                  className="backroom-menu-reason"
+                                >
+                                  Delete paused
+                                </Typography.Text>
+                              ) : null}
                             </Button>
                           ) : null}
                         </>
@@ -861,12 +1194,14 @@ export function ProductListPage() {
             </ul>
           )}
           <div className="backroom-card-pager">
-            <Typography.Text type="secondary">{total(count)}</Typography.Text>
+            <Typography.Text type="secondary">
+              {total(shownTotal)}
+            </Typography.Text>
             <Pagination
               simple
               current={currentPage}
               pageSize={pageSize}
-              total={count}
+              total={shownTotal}
               showSizeChanger={false}
               onChange={(page, size) => {
                 setPageSize(size);
@@ -874,6 +1209,7 @@ export function ProductListPage() {
               }}
             />
           </div>
+          {bar}
         </Spin>
       ) : (
         <div onKeyDown={spaceSorts}>
@@ -888,8 +1224,19 @@ export function ProductListPage() {
             dataSource={rows}
             rowKey="id"
             rowClassName={(product) =>
-              pending[product.id] ? "backroom-pending" : ""
+              isDeleting(product.id) ? "backroom-pending" : ""
             }
+            rowSelection={{
+              type: "checkbox",
+              selectedRowKeys: Object.keys(chosen),
+              preserveSelectedRowKeys: true,
+              onChange: pick,
+              getCheckboxProps: (product) =>
+                ({
+                  disabled: locked(product.id),
+                  "aria-label": `Select ${product.name}`,
+                }) as { disabled: boolean },
+            }}
             // Rows stay while the next page loads; the table shows its own
             // loading state instead of being replaced.
             loading={tableQuery.isFetching}
@@ -899,7 +1246,7 @@ export function ProductListPage() {
                 ? false
                 : {
                     ...tableProps.pagination,
-                    total: count,
+                    total: shownTotal,
                     showSizeChanger: true,
                     pageSizeOptions: pageSizes,
                     showTotal: (n) => total(n),
@@ -968,7 +1315,7 @@ export function ProductListPage() {
               width={104}
               className="backroom-actions"
               render={(_, product) =>
-                pending[product.id] ? (
+                isDeleting(product.id) ? (
                   undoOrWait(product)
                 ) : (
                   <Space size={4}>
@@ -979,7 +1326,15 @@ export function ProductListPage() {
                       title="Edit"
                       icon={<Icon path={editPath} outline />}
                     />
-                    {product.status === "draft" ? (
+                    {product.status !== "draft" ? null : deletePaused ? (
+                      // Text, not only a label: it is what a touch user reads.
+                      <Typography.Text
+                        type="secondary"
+                        className="backroom-delete-paused"
+                      >
+                        Delete paused
+                      </Typography.Text>
+                    ) : (
                       <Button
                         type="text"
                         danger
@@ -988,7 +1343,7 @@ export function ProductListPage() {
                         icon={<Icon path={deletePath} outline />}
                         onClick={() => remove(product)}
                       />
-                    ) : null}
+                    )}
                   </Space>
                 )
               }
@@ -996,6 +1351,17 @@ export function ProductListPage() {
           </Table>
         </div>
       )}
+      <PriceModal
+        open={priceOpen}
+        selected={chosenList.length}
+        pending={busy === "price"}
+        failure={priceFailure}
+        onSubmit={changePrice}
+        onCancel={() => {
+          setPriceOpen(false);
+          setPriceFailure(undefined);
+        }}
+      />
     </div>
   );
 }

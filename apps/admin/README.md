@@ -250,6 +250,22 @@ formats satang as `฿1,290.00` (`formatBaht`) or as an input's text
   is not the user's: clicking another column replaces it. A fourth key is
   refused with a warning, and a line above the table names the order when
   there are several.
+- **Bulk actions** (`bulk.tsx`, `price-modal.tsx`, wired in `list.tsx`): the
+  table has Ant Design `rowSelection` with `preserveSelectedRowKeys`, a card
+  has a checkbox with a 40 by 40 px hit area. The selection (id, name and
+  status of each product, so a product on another page can be named) survives
+  paging and sorting and is cleared when the search or the filters change, when
+  an action succeeds and by `Clear selection`. The bulk bar (`role="region"`)
+  offers `Change price` (a dialog: one price, or a percentage), `Archive` (asks
+  first) and `Delete` (no question, an undo instead: every row stays, dimmed,
+  and one `Undo` in the bar takes the whole delete back until half a second
+  before the request leaves). With more than 500 selected the three buttons are
+  disabled, because the data provider would split the list into several
+  requests and lose all-or-nothing. A refusal (a 422 with `ids.<i>`) is shown
+  as `Nothing was <done>.` and one line per product, named from the selection;
+  nothing is applied. A single-row delete and a bulk delete cannot be pending
+  together. `updateMany` sends no version, so an edit page opened before a bulk
+  change meets a 409 on its next save.
 - The form is `fields.tsx` inside a `Form` that the create and the edit page
   own. The values are text (`model.ts`: `FormValues`); `validate` repeats the
   API's rules with the screen's sentences and `toWire` reads the form the way
@@ -312,7 +328,8 @@ available` (and the list a block like a product without an image), with
   as a 40 by 40 thumbnail before the name, a neutral block when there is none.
 - In tests, the fake API (`src/test/fake-api.ts`) serves products with the
   API's validation messages, set semantics for variants, version checks and
-  the 409s. The caret of an upper-cased SKU is not testable in jsdom.
+  the 409s, and the three bulk routes with the same rules (keys by position,
+  all-or-nothing). The caret of an upper-cased SKU is not testable in jsdom.
 
 ## No third-party requests
 
