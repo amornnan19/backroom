@@ -33,6 +33,15 @@ repeat. The repository is public: no real credentials or personal data, and
 - Lock order, project-wide: the `document_counters` row first, then
   `stock_levels` rows in ascending `variant_id`. Create a missing level with
   `insert ... on conflict do nothing` before locking.
+- A check that reads another table after waiting for row locks runs in its
+  own statement, after the locks are held: under READ COMMITTED one statement
+  reads the other tables with the snapshot from before the wait. Test it with
+  a second connection that holds the lock, changes the other table and
+  commits while the request is seen waiting in `pg_stat_activity`.
+- A statement that locks several rows has `order by id`; its test forces a
+  plan where physical order differs from id order, or it proves nothing.
+- A bulk request is one transaction, at most 500 items, and reports every
+  refused entry by position (`items.<i>.<field>`, `ids.<i>`).
 - Document numbers come from one upsert on `document_counters`, never
   select-then-insert.
 - A versioned update is `UPDATE ... WHERE id = $1 AND <tenant filter> AND
@@ -148,6 +157,14 @@ repeat. The repository is public: no real credentials or personal data, and
   the longest `waitFor`, or a timed-out test runs on into the next one.
 - Replacing something the user already has (an image) keeps the old one until
   the new one is saved; never clear first and upload second.
+- Something that appears on selection (a bulk bar) has its space reserved:
+  the rows under the pointer never move when the first one is selected.
+- A table with `rowSelection` and `scroll.x` needs `.ant-table-measure-row`
+  hidden (`visibility: hidden`): rc-table clones the column titles into it,
+  and the copy of the select-all checkbox is focusable and works.
+- jsdom loads no CSS and has no layout: a size, a wrap or an overlap is
+  checked in the real browser, where three defects of this kind were found
+  after the unit tests passed.
 - Never stop keyboard event propagation on a `Dropdown` or `Popover`
   trigger: rc-dropdown handles Tab and Escape on `window`.
 - A disabled control says why inside itself (a second line in a menu item),
