@@ -4,6 +4,7 @@ import {
   useGetToPath,
   useLogout,
   useParsed,
+  useResourceParams,
 } from "@refinedev/core";
 import {
   Button,
@@ -139,12 +140,20 @@ export function Header() {
 // fills the route's parameters in. They lead to the branch the page is in; on
 // a page outside any branch (the profile) to the default one.
 //
+// A resource that is a second view of another (`stock-movements` of Stock)
+// names that resource's menu item in `meta.menuParent`: the item stays
+// selected on every page of the group. Refine's own `meta.parent` would nest
+// the views in a submenu, and its `selectedKey` only knows the page's own
+// resource, so the class is set here.
+//
 // Only the items the user may list are drawn (the dashboard: show); until the
 // permissions are known there are none.
 export function Sider(props: ComponentProps<typeof ThemedSider>) {
   const { fallback } = useShellBranch();
   const meta = fallback ? { branch: fallback.code } : {};
   const menuItems = useNavItems();
+  const { resource } = useResourceParams();
+  const group = resource?.meta?.menuParent ?? resource?.name;
   return (
     <div className="backroom-sider">
       <ThemedSider
@@ -152,7 +161,11 @@ export function Sider(props: ComponentProps<typeof ThemedSider>) {
         meta={meta}
         render={() =>
           menuItems.map((item) => (
-            <Menu.Item key={item.key} icon={item.icon}>
+            <Menu.Item
+              key={item.key}
+              icon={item.icon}
+              className={item.name === group ? "ant-menu-item-selected" : ""}
+            >
               <Link to={item.route ?? ""}>{item.label}</Link>
             </Menu.Item>
           ))

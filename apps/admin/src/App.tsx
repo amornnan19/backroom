@@ -47,6 +47,7 @@ import { RoleListPage } from "./pages/roles/list";
 import { StaffEditPage } from "./pages/staff/edit";
 import { StaffListPage } from "./pages/staff/list";
 import { StockListPage } from "./pages/stock/list";
+import { StockMovementsPage } from "./pages/stock/movements";
 import { SupplierListPage } from "./pages/suppliers/list";
 import { createAccessControlProvider } from "./providers/access-control";
 import { authProvider, registerDataCache } from "./providers/auth-provider";
@@ -155,6 +156,16 @@ export default function App() {
                 meta: { label: "Stock", icon: stockIcon },
               },
               {
+                // A second view of the Stock page: no sider item of its own.
+                name: "stock-movements",
+                list: "/b/:branch/stock/movements",
+                meta: {
+                  label: "Stock movements",
+                  hide: true,
+                  menuParent: "stock-levels",
+                },
+              },
+              {
                 name: "suppliers",
                 list: "/b/:branch/suppliers",
                 meta: { label: "Suppliers", icon: supplierIcon },
@@ -228,7 +239,20 @@ export default function App() {
                   />
                   <Route
                     path="stock"
-                    element={guard("stock-levels", "list", <StockListPage />)}
+                    element={guard(
+                      "stock-levels",
+                      "list",
+                      <StockListPage />,
+                      "adjust stock in this branch",
+                    )}
+                  />
+                  <Route
+                    path="stock/movements"
+                    element={guard(
+                      "stock-movements",
+                      "list",
+                      <StockMovementsPage />,
+                    )}
                   />
                   <Route
                     path="suppliers"

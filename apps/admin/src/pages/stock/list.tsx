@@ -9,12 +9,15 @@ import {
   Input,
   Pagination,
   Select,
+  Space,
   Spin,
   Table,
   Typography,
 } from "antd";
 import dayjs from "dayjs";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useNavigate } from "react-router";
+import { useAccess } from "../../access";
 import type { StockLevel } from "../../api";
 import {
   isRequestError,
@@ -22,13 +25,16 @@ import {
   unreachableText,
 } from "../../api/errors";
 import type { RequestError } from "../../api/http";
-import { branchLabel, useShellBranch } from "../../branch";
+import { useBranchPath } from "../../branch";
 import { Icon, searchPath } from "../../icons";
+import { AdjustModal } from "./adjust-modal";
+import { StockHeader } from "./header";
 
-// The stock levels of the branch in the URL, read-only: the first screen whose
-// rows belong to a branch. Adjusting and the movement history come later. It
-// follows `pages/suppliers/list.tsx`; the search box is an `or` group over the
-// SKU and the names, kept in the URL like the products list's.
+// The stock levels of the branch in the URL: the first screen whose rows belong
+// to a branch. Each row can be adjusted (a modal, `adjust-modal.tsx`) and links
+// to its movements. It follows `pages/suppliers/list.tsx`; the search box is an
+// `or` group over the SKU and the names, kept in the URL like the products
+// list's.
 
 const searchDelayMs = 300;
 const pageSizes = [10, 20, 50, 100];
@@ -109,7 +115,11 @@ function Numbers({ level }: { level: StockLevel }) {
 export function StockListPage() {
   const screens = Grid.useBreakpoint();
   const phone = screens.sm === false;
-  const { active } = useShellBranch();
+  const branchPath = useBranchPath();
+  const navigate = useNavigate();
+  // A control the user may not use is absent.
+  const { can } = useAccess();
+  const canAdjust = can("stock-levels", "adjust");
 
   const {
     tableProps,
@@ -179,8 +189,91 @@ export function StockListPage() {
   }
   const failure = tableQuery.error;
   const loaded = answer ?? (failure ? kept : undefined);
-  const rows = loaded?.data ?? [];
+  // A level the server returned for an adjustment shows at once, until the
+  // list read again has a row at least as new (`version` only grows).
+  const [adjusted, setAdjusted] = useState<Record<string, StockLevel>>({});
+  const rows = (loaded?.data ?? []).map((row) => {
+    const newer = adjusted[row.id];
+    return newer && newer.version > row.version ? newer : row;
+  });
   const count = loaded?.total ?? 0;
+
+  // The level being adjusted. `level` is the row as it was when the modal
+  // opened, for when a re-read no longer has it on this page; the modal shows
+  // the page's own row while there is one. `n` changes with every opening, so
+  // the modal is mounted afresh each time.
+  const [adjusting, setAdjusting] = useState<{
+    level: StockLevel;
+    n: number;
+    open: boolean;
+  }>();
+  const adjustLevel = adjusting
+    ? (rows.find((row) => row.id === adjusting.level.id) ?? adjusting.level)
+    : undefined;
+
+  function adjust(level: StockLevel) {
+    setAdjusting((current) => ({
+      level,
+      n: (current?.n ?? 0) + 1,
+      open: true,
+    }));
+  }
+
+  // The levels read again; this one as the server now has it.
+  async function reread(id: string): Promise<StockLevel | undefined> {
+    const result = await tableQuery.refetch();
+    return result.isError
+      ? undefined
+      : result.data?.data.find((row) => row.id === id);
+  }
+
+  // Focus goes back to the button that opened the modal.
+  function modalClosed(id: string) {
+    setAdjusting(undefined);
+    document.querySelector<HTMLElement>(`[data-adjust="${id}"]`)?.focus();
+  }
+
+  const historyPath = (level: StockLevel) =>
+    branchPath(
+      `/stock/movements?variant=${encodeURIComponent(level.variant.id)}`,
+    );
+
+  const actions = (level: StockLevel) => (
+    <>
+      {canAdjust ? (
+        <Button
+          size="small"
+          className={phone ? "backroom-touch" : ""}
+          data-adjust={level.id}
+          aria-label={`Adjust ${level.variant.sku}`}
+          onClick={() => adjust(level)}
+        >
+          Adjust
+        </Button>
+      ) : null}
+      <Button
+        size="small"
+        className={phone ? "backroom-touch" : ""}
+        href={historyPath(level)}
+        aria-label={`History of ${level.variant.sku}`}
+        onClick={(event) => {
+          // A plain click stays in the app; a modified one opens the link as
+          // the browser does.
+          if (
+            !event.metaKey &&
+            !event.ctrlKey &&
+            !event.shiftKey &&
+            !event.altKey
+          ) {
+            event.preventDefault();
+            navigate(historyPath(level));
+          }
+        }}
+      >
+        History
+      </Button>
+    </>
+  );
 
   // A page past the end (an old link): go to the last page that has rows.
   const lastPage = Math.max(1, Math.ceil(count / pageSize));
@@ -242,14 +335,7 @@ export function StockListPage() {
 
   return (
     <div>
-      <Typography.Title level={2} style={{ margin: 0 }}>
-        Stock
-      </Typography.Title>
-      {active ? (
-        <Typography.Paragraph type="secondary" style={{ margin: "4px 0 0" }}>
-          Branch: {branchLabel(active)}
-        </Typography.Paragraph>
-      ) : null}
+      <StockHeader view="levels" />
       {emptyDatabase ? null : (
         <div style={{ margin: "16px 0" }}>
           <Input
@@ -328,6 +414,9 @@ export function StockListPage() {
                           {formatUpdated(level.updated_at)}
                         </time>
                       </Typography.Text>
+                    </div>
+                    <div className="backroom-card-actions">
+                      {actions(level)}
                     </div>
                   </Card>
                 </li>
@@ -416,9 +505,29 @@ export function StockListPage() {
               )}
               {...sortColumn("updated_at")}
             />
+            <Table.Column<StockLevel>
+              title="Actions"
+              key="actions"
+              render={(_, level) => <Space size={8}>{actions(level)}</Space>}
+            />
           </Table>
         </div>
       )}
+      {adjusting && adjustLevel ? (
+        <AdjustModal
+          key={adjusting.n}
+          level={adjustLevel}
+          open={adjusting.open}
+          onClose={() =>
+            setAdjusting((current) => current && { ...current, open: false })
+          }
+          afterClose={() => modalClosed(adjusting.level.id)}
+          onAdjusted={(level) =>
+            setAdjusted((current) => ({ ...current, [level.id]: level }))
+          }
+          reread={() => reread(adjusting.level.id)}
+        />
+      ) : null}
     </div>
   );
 }

@@ -93,11 +93,10 @@ To try it:
 
 ## Deliberately missing
 
-- Permissions in the UI (#22, #23), invitations (#24), stock adjustment and
-  movement history (#27).
+- Permissions in the UI (#22, #23), invitations (#24).
 - i18n (copy is English for now).
-- Resources other than suppliers, categories, products and the read-only
-  stock levels.
+- Resources other than suppliers, categories, products, stock levels and the
+  stock movements.
 
 ## Branches (the URL, the gate, the header)
 
@@ -173,16 +172,56 @@ to a branch.` when they have none (on every `/b/…` path and on `/`; Profile
 
 ## Stock (the first branch-scoped screen)
 
-`/b/:branch/stock` (`src/pages/stock/list.tsx`, resource `stock-levels`,
-read-only; adjust and history are #27) follows the suppliers list: the heading
-`Stock` with `Branch: <code> — <name>` under it, a search box (`or` over
-`variant.sku`, `variant.name` and `product.name`, in the URL like the
-products list's), a table from 576 px up (`SKU`, `Variant`, `Product`, `On
-hand`, `Reserved`, `Available`, `Updated`; `SKU`, `On hand` and `Updated`
-sort; numbers are right-aligned with `tabular-nums`) and cards below it with a
-`Sort by` select, `<n> items`, the empty state and the no-results state with
-`Clear search`, and the last rows kept with the error above them when a reload
-fails.
+One sider item, two views, switched by a `Segmented` control under the
+heading (`header.tsx`; it changes the path, so the URL is the state). Both
+show `Stock` with `Branch: <code> — <name>` under it and need `stock:list`.
+
+**Levels** (`/b/:branch/stock`, `list.tsx`, resource `stock-levels`) follows
+the suppliers list: a search box (`or` over `variant.sku`, `variant.name` and
+`product.name`, in the URL like the products list's), a table from 576 px up
+(`SKU`, `Variant`, `Product`, `On hand`, `Reserved`, `Available`, `Updated`,
+`Actions`; `SKU`, `On hand` and `Updated` sort; numbers are right-aligned with
+`tabular-nums`) and cards below it with a `Sort by` select, `<n> items`, the
+empty state and the no-results state with `Clear search`, and the last rows
+kept with the error above them when a reload fails. Each row has `Adjust`
+(only with `stock:adjust`) and `History` (a link to the movements of that
+variant); on a phone both are 40 px buttons.
+
+- **Adjust** (`adjust-modal.tsx`) is a modal with `Add` / `Remove`, a whole
+  `Quantity`, a live `New on hand` line and a required `Reason` (the API's
+  `note`, 500 characters). It is saved with `useCustomMutation` on `POST
+/stock-adjustments` (`{ variant_id, delta, note }`, `delta` signed): that
+  hook touches no cache, so the save is pessimistic. Nothing on the list
+  changes until the answer; then the levels are read again, the modal closes,
+  `Stock adjusted.` is shown and focus goes back to the row's `Adjust`. While
+  it is pending every control is off and the modal cannot be closed. The
+  button is disabled when the result would be negative, with the reason in a
+  second line inside it.
+- A refusal stays in the modal with the input kept: the 422 on `delta` is
+  worded under `Quantity` (for `would make stock negative` the list is read
+  again first, so the sentence and the modal's `On hand` line carry the
+  server's number even when the page was stale); a 422 on `note` is under
+  `Reason`; a missing variant, a 403, 409, 429, 503 and no answer are alerts.
+- The route is a kept route (`RequirePermission` with `keep`), so a
+  permissions re-read after a 403 cannot unmount an open modal.
+
+**Movements** (`/b/:branch/stock/movements`, `movements.tsx`, resource
+`stock-movements`, hidden from the sider) is the ledger, newest first, as an
+infinite list: `useInfiniteList` with `dataProviderName: "cursor"` (the
+`cursor` entry of the data providers in `App.tsx`,
+`createCursorDataProvider`), 20 rows a page. An `IntersectionObserver` on a
+sentinel after the last row (200 px before it is in view) loads the next page,
+one request at a time; `Load more` does the same for keyboards and for
+browsers without the observer. A failed page keeps the rows, with the error and
+`Retry` under them, and the observer does not ask again by itself. The query
+has `staleTime: Infinity` and `gcTime: 0`: nothing reshuffles on screen, and
+opening the view again starts from the first page. Filters are in the URL:
+`q` (SKU or product), `reason` (repeated) and `variant` (an id; shown as a
+closable `Variant: <SKU>` tag). Below 576 px the rows are cards.
+
+In tests `IntersectionObserver` is a stub in `movements.test.tsx` written from
+the DOM specification, and the fake API serves `/stock-movements` (45 rows in
+Bangkok, cursor `after:<id>`) and `/stock-adjustments` with the API's rules.
 
 ## Suppliers (the pattern for the next resources)
 
