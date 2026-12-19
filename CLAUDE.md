@@ -40,6 +40,16 @@ repeat. The repository is public: no real credentials or personal data, and
   `tenant.Tables` without a branch predicate on that table. A query it calls
   too complex is rewritten or added to its `exempt` map with a reason; the
   test is never loosened to let one through.
+- Permissions: every route names its access when it is registered
+  (`httpx.Require`, `InPathBranch`, `AnyStaff`, `Public`), and the same value
+  is its `x-permission` in `openapi.yaml`. A branch resource is checked
+  against the role of the header branch; a global one against the union over
+  the caller's active branches. Permissions are read on every request. A
+  refusal is the same 403 `forbidden` everywhere, before validation.
+- Nobody grants a permission they do not hold (role create and update,
+  assignment), and no write may leave nobody holding both `roles:edit` and
+  `staff:edit`. Role and assignment writes take the roles advisory lock first,
+  before any row lock; nothing else uses that key.
 - Lock order, project-wide: the `document_counters` row first, then
   `stock_levels` rows in ascending `variant_id`. Create a missing level with
   `insert ... on conflict do nothing` before locking.
@@ -98,6 +108,11 @@ repeat. The repository is public: no real credentials or personal data, and
 ## Tests
 
 - Standard library `testing` only. Assert PostgreSQL errors by SQLSTATE.
+- A test that expects a refusal must not be able to block when the refusal is
+  missing: no request is sent while the test itself holds a lock the handler
+  would wait on, and a test's HTTP client has a timeout.
+- On a laptop that overheats, `make test-db-cool` (one package at a time);
+  when even that makes it sleep, push the branch and read CI.
 - A guard is not tested until removing it makes a test fail. Report each
   mutation as "mutation -> test that failed", restored afterwards.
 - A timing- or database-dependent test is run three times (`-count=3`).
