@@ -702,6 +702,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stock-movements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the stock movements of the active branch
+         * @description Tenant-scoped: only the movements of the branch in `X-Branch-Id`. The
+         *     ledger is read newest first and only in cursor mode (`cursor`,
+         *     `per_page`), which answers `{data, next_cursor}`; the first page is
+         *     `cursor=` (empty). A request with neither `cursor` nor `ids` is a 422
+         *     on `cursor`, and so is `sort` or `page`. `ids` (many mode) answers
+         *     `{data}` with exactly those movements of the branch, ordered by id; an
+         *     id of another branch is left out. Filterable: `variant.id` (`eq`),
+         *     `variant.sku` and `product.name` (`contains`), `reason` (`in`),
+         *     `created_at` (`between`) and `delta` (`gt`, `lt`). Needs `stock:list`
+         *     in the role the staff member holds in that branch. Movements cannot be
+         *     changed or removed: `PATCH`, `PUT` and `DELETE` answer 405.
+         */
+        get: operations["listStockMovements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stock-movements/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The stock movement's id (uuid, the 36-character form). */
+                id: components["parameters"]["StockMovementId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one stock movement of the active branch
+         * @description A movement of another branch is a 404, never a 403. A malformed id is
+         *     a 404 too, since no such record can exist.
+         */
+        get: operations["getStockMovement"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stock-adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Adjust the stock of a variant in the active branch
+         * @description Writes one `adjustment` movement to the ledger of the branch in
+         *     `X-Branch-Id` and moves the variant's level by `delta`, in one
+         *     transaction; the level row is created when the variant has none yet.
+         *     `variant_id` must be an existing variant (`does not exist`), `delta` a
+         *     non-zero integer of at most 1,000,000 either way (`must not be zero`,
+         *     `is too large`), `note` is required, 1 to 500 characters after
+         *     trimming. An adjustment that would leave the variant below zero is a
+         *     422 on `delta` (`would make stock negative`), and one that would leave
+         *     it below its reserved stock is a 422 on `delta` too (`would go below
+         *     reserved stock`); one that would take it above 2,147,483,647 is a 422
+         *     on `delta` too (`would make stock too large`). The branch is the
+         *     header's: a `branch_id` in the body is an unknown field (400). The call is not idempotent: sending it twice
+         *     adjusts twice. Needs `stock:adjust` in the role the staff member holds
+         *     in that branch.
+         */
+        post: operations["createStockAdjustment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/permissions": {
         parameters: {
             query?: never;
@@ -1342,6 +1429,60 @@ export interface components {
         /** @description Many mode (`ids`). */
         StockLevelMany: {
             data: components["schemas"]["StockLevel"][];
+        };
+        StockMovementStaff: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        StockMovement: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date-time */
+            created_at: string;
+            variant: components["schemas"]["StockLevelRef"];
+            product: components["schemas"]["StockLevelRef"];
+            /**
+             * Format: int32
+             * @description Never 0; negative takes stock out.
+             */
+            delta: number;
+            /** @enum {string} */
+            reason: "purchase" | "sale" | "return" | "adjustment" | "transfer";
+            /** Format: uuid */
+            order_id: string | null;
+            /** Format: uuid */
+            purchase_order_id: string | null;
+            staff: components["schemas"]["StockMovementStaff"] | null;
+            note: string | null;
+        };
+        StockMovementResponse: {
+            data: components["schemas"]["StockMovement"];
+        };
+        /** @description Cursor mode. */
+        StockMovementCursorList: {
+            data: components["schemas"]["StockMovement"][];
+            /** @description Pass it as `cursor` for the next page; `null` on the last page. */
+            next_cursor: string | null;
+        };
+        /** @description Many mode (`ids`). */
+        StockMovementMany: {
+            data: components["schemas"]["StockMovement"][];
+        };
+        StockAdjustmentCreate: {
+            /** Format: uuid */
+            variant_id: string;
+            /** @description Non-zero, at most 1,000,000 either way. */
+            delta: number;
+            /** @description Why; 1 to 500 characters after trimming. */
+            note: string;
+        };
+        StockAdjustment: {
+            movement: components["schemas"]["StockMovement"];
+            level: components["schemas"]["StockLevel"];
+        };
+        StockAdjustmentResponse: {
+            data: components["schemas"]["StockAdjustment"];
         };
         SupplierCreate: {
             /** @description Required, 1 to 200 characters after trimming. */
@@ -2101,6 +2242,8 @@ export interface components {
         CsrfToken: string;
         /** @description The stock level's id (uuid, the 36-character form). */
         StockLevelId: string;
+        /** @description The stock movement's id (uuid, the 36-character form). */
+        StockMovementId: string;
         /** @description The supplier's id (uuid, the 36-character form). */
         SupplierId: string;
         /** @description The role's id (uuid, the 36-character form). */
@@ -3472,6 +3615,177 @@ export interface operations {
             403: components["responses"]["NoBranchAccess"];
             404: components["responses"]["NotFound"];
             405: components["responses"]["MethodNotAllowed"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listStockMovements: {
+        parameters: {
+            query?: {
+                /** @description Rows per page, 1 to 100 (default 20). `0` is not allowed. */
+                per_page?: components["parameters"]["PerPage"];
+                /**
+                 * @description The JSON of Refine's `CrudFilters` array, URL-encoded. At most 8192
+                 *     bytes, groups nested at most 3 deep, at most 20 conditions, string
+                 *     values at most 200 characters, `in`/`nin` lists of 1 to 100 items, no
+                 *     empty group, no keys other than `field`, `operator` and `value`. The top
+                 *     level is AND. Each resource declares which fields and operators it
+                 *     accepts; anything else is a 422 on `filters`.
+                 */
+                filters?: components["parameters"]["Filters"];
+                /**
+                 * @description Cursor mode (infinite scroll), only on resources that allow it. Opaque,
+                 *     at most 128 characters; empty or absent for the first page. Cursor mode
+                 *     takes `per_page` and `filters`, not `sort` or `page`, and has no total.
+                 */
+                cursor?: components["parameters"]["Cursor"];
+                /**
+                 * @description Many mode (`getMany`): 1 to 100 comma-separated uuids, duplicates
+                 *     removed; no other list parameter. Rows come back ordered by id.
+                 */
+                ids?: components["parameters"]["Ids"];
+            };
+            header: {
+                /**
+                 * @description The active branch (uuid, the 36-character form). A branch the staff
+                 *     member does not belong to, or an inactive or unknown one, is 403. On a
+                 *     tenant-scoped route a missing, malformed or repeated header is 400;
+                 *     `getPermissions` answers 422 on `X-Branch-Id` instead.
+                 */
+                "X-Branch-Id": components["parameters"]["BranchId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A cursor page, or the movements asked for by `ids`. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockMovementCursorList"] | components["schemas"]["StockMovementMany"];
+                };
+            };
+            400: components["responses"]["InvalidBranchHeader"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["NoBranchAccess"];
+            405: components["responses"]["MethodNotAllowed"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getStockMovement: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description The active branch (uuid, the 36-character form). A branch the staff
+                 *     member does not belong to, or an inactive or unknown one, is 403. On a
+                 *     tenant-scoped route a missing, malformed or repeated header is 400;
+                 *     `getPermissions` answers 422 on `X-Branch-Id` instead.
+                 */
+                "X-Branch-Id": components["parameters"]["BranchId"];
+            };
+            path: {
+                /** @description The stock movement's id (uuid, the 36-character form). */
+                id: components["parameters"]["StockMovementId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stock movement. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockMovementResponse"];
+                };
+            };
+            400: components["responses"]["InvalidBranchHeader"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["NoBranchAccess"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    createStockAdjustment: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description The active branch (uuid, the 36-character form). A branch the staff
+                 *     member does not belong to, or an inactive or unknown one, is 403. On a
+                 *     tenant-scoped route a missing, malformed or repeated header is 400;
+                 *     `getPermissions` answers 422 on `X-Branch-Id` instead.
+                 */
+                "X-Branch-Id": components["parameters"]["BranchId"];
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StockAdjustmentCreate"];
+            };
+        };
+        responses: {
+            /** @description The movement and the level as they are now. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockAdjustmentResponse"];
+                };
+            };
+            /**
+             * @description `X-Branch-Id` is missing, empty, malformed or repeated; or the body
+             *     is not valid JSON, is empty or `null`, has trailing data, an
+             *     unknown field (`branch_id` included) or a field of the wrong type.
+             */
+            400: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /**
+             * @description An invalid CSRF token or a cross-origin request; the branch is not
+             *     usable by the staff member (the same answer for a branch that does
+             *     not exist); or the role in the branch lacks `stock:adjust`
+             *     (`forbidden`).
+             */
+            403: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            405: components["responses"]["MethodNotAllowed"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Validation"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
