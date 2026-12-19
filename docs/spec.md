@@ -98,8 +98,14 @@ and `purchase_orders` also carry a human-readable number (below).
 ### Rules the API owns
 
 1. `stock_levels.on_hand` equals the sum of `stock_movements.delta` for that
-   branch and variant. Both are written in one transaction, level row locked
-   first (`SELECT ... FOR UPDATE`), always in ascending `variant_id` order.
+   branch and variant. A database trigger on `stock_movements` moves the level
+   when a movement is inserted, and the database refuses any other statement
+   that sets `on_hand` or changes a level's `branch_id` or `variant_id`, so a
+   level's `on_hand` and key cannot be written except by a movement. The API
+   writes movements only through one ledger writer, in one transaction, level
+   rows locked first (`SELECT ... FOR UPDATE`), always in ascending
+   `variant_id` order, and refuses a movement that would leave a level below
+   zero or below its reserved stock before writing anything.
 2. `stock_movements` has no update and no delete endpoint. A mistake is fixed
    by a compensating movement.
 3. Status changes go only through the transition endpoint (5.7). A plain
@@ -118,7 +124,8 @@ and `purchase_orders` also carry a human-readable number (below).
 9. An order or purchase order that has stock movements cannot be deleted; the
    database refuses.
 10. In production the application's database role must not own the tables and
-    must not hold `TRUNCATE`, because the append-only triggers cover neither.
+    must not hold `TRUNCATE` or `TRIGGER`, because the append-only triggers
+    cover neither of them, and `TRIGGER` lets a role disable them.
 11. The category tree is at most 4 levels deep and has no cycle. Every create,
     move and delete of a category runs in one transaction that first takes one
     advisory lock, so two structural changes never interleave; the lock is
@@ -260,8 +267,9 @@ issue; until then `MAILER=none` (default) logs that mail is not configured and
   the same 403, so existence is not revealed.
 - Tenant-scoped resources (`stock_levels`, `stock_movements`,
   `purchase_orders`, `orders`) are always filtered by it. A record of another
-  branch returns 404, not 403. `GET /stock-levels` and `GET /stock-levels/{id}`
-  (read-only) are the first of them; movements and adjustments follow.
+  branch returns 404, not 403. `GET /stock-levels`, `GET /stock-levels/{id}`,
+  `GET /stock-movements`, `GET /stock-movements/{id}` and `POST
+  /stock-adjustments` are the first of them; orders and purchase orders follow.
 - Global resources (`products`, `categories`, `suppliers`, `customers`,
   `uploads`, `roles`) ignore the header, for reads and writes. A permission on
   one is held when any of the staff member's assignments to an active branch
@@ -276,12 +284,22 @@ issue; until then `MAILER=none` (default) logs that mail is not configured and
 | `POST /orders/{id}/transitions` with `{ "to": "packed", "version": 3 }` | `useCustomMutation` |
 | `POST /purchase-orders/{id}/transitions` | `useCustomMutation` |
 | `POST /stock-adjustments` with `{ variant_id, delta, note }` | `useCustomMutation` |
+| `GET /stock-movements` (cursor list, newest first; filters `variant.id`, `variant.sku`, `product.name`, `reason`, `created_at`, `delta`) | movement history, infinite scroll |
 | `GET /dashboard/summary?from&to` | `useCustom` |
 | `GET /dashboard/sales-series?from&to&bucket=day` | `useCustom` |
 | `POST /uploads` (multipart, JPEG, PNG or WebP only, 5 MB) | upload field |
 | `GET /uploads/{id}/content` | product image, thumbnails |
 | `GET /categories/tree` | tree view |
 | `POST /categories/{id}/move` with `{ parent_id, position, version }` | drag and drop, `Move up` / `Move down`, `Move to…` (`useCustomMutation`) |
+
+`POST /stock-adjustments` needs `stock:adjust` in the branch of `X-Branch-Id`
+and writes one `adjustment` movement for that branch (a `branch_id` in the
+body is refused). `delta` is a non-zero integer of at most 1,000,000 either
+way, `note` is required (1 to 500 characters). It answers 201 `{ data: {
+movement, level } }`. A result below zero, or below the reserved stock, is 422
+on `delta`; an unknown `variant_id` is 422 on `variant_id`. It is not
+idempotent. Movements are never edited or deleted: `PATCH` and `DELETE` on
+`/stock-movements` answer 405.
 
 ### 5.8 Realtime
 

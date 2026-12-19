@@ -51,6 +51,10 @@ type Scope struct {
 // BranchID is the branch the request acts in; uuid.Nil for the zero Scope.
 func (s Scope) BranchID() uuid.UUID { return s.branchID }
 
+// StaffID is the staff member the request was made by; uuid.Nil for the zero
+// Scope.
+func (s Scope) StaffID() uuid.UUID { return s.staffID }
+
 // RoleID is the role the staff member holds in the branch.
 func (s Scope) RoleID() uuid.UUID { return s.roleID }
 

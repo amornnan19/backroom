@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const getStockLevel = `-- name: GetStockLevel :one
@@ -60,6 +61,65 @@ func (q *Queries) GetStockLevel(ctx context.Context, arg GetStockLevelParams) (G
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getStockMovement = `-- name: GetStockMovement :one
+select m.id, m.created_at, v.id as variant_id, v.sku as variant_sku, v.name as variant_name,
+       p.id as product_id, p.sku as product_sku, p.name as product_name,
+       m.delta, m.reason, m.order_id, m.purchase_order_id,
+       s.id as staff_id, s.name as staff_name, m.note
+from stock_movements m
+join product_variants v on v.id = m.variant_id
+join products p on p.id = v.product_id
+left join staff s on s.id = m.staff_id
+where m.id = $1 and m.branch_id = $2
+`
+
+type GetStockMovementParams struct {
+	ID       uuid.UUID
+	BranchID uuid.UUID
+}
+
+type GetStockMovementRow struct {
+	ID              uuid.UUID
+	CreatedAt       time.Time
+	VariantID       uuid.UUID
+	VariantSku      string
+	VariantName     string
+	ProductID       uuid.UUID
+	ProductSku      string
+	ProductName     string
+	Delta           int32
+	Reason          string
+	OrderID         uuid.NullUUID
+	PurchaseOrderID uuid.NullUUID
+	StaffID         uuid.NullUUID
+	StaffName       pgtype.Text
+	Note            pgtype.Text
+}
+
+// A movement is looked up by id and branch together, like a level.
+func (q *Queries) GetStockMovement(ctx context.Context, arg GetStockMovementParams) (GetStockMovementRow, error) {
+	row := q.db.QueryRow(ctx, getStockMovement, arg.ID, arg.BranchID)
+	var i GetStockMovementRow
+	err := row.Scan(
+		&i.ID,
+		&i.CreatedAt,
+		&i.VariantID,
+		&i.VariantSku,
+		&i.VariantName,
+		&i.ProductID,
+		&i.ProductSku,
+		&i.ProductName,
+		&i.Delta,
+		&i.Reason,
+		&i.OrderID,
+		&i.PurchaseOrderID,
+		&i.StaffID,
+		&i.StaffName,
+		&i.Note,
 	)
 	return i, err
 }

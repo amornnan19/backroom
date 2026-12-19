@@ -3,9 +3,9 @@
 -- Repeatable: every row has a fixed id and every insert is
 -- `on conflict do nothing`, so a second run changes nothing. Ids look like
 -- UUIDv7 (`0194<table>00-0000-7000-8000-<serial>`) but are hand-written.
--- Stock levels are not typed here: they are derived from the movements at the
--- end. Staff cannot log in: password_hash '!' matches no hashing scheme (the
--- scheme is decided in issue #6). Emails use the reserved .test domain.
+-- Stock levels are not typed here: the movements make them. Staff cannot log
+-- in: password_hash '!' matches no hashing scheme (the scheme is decided in
+-- issue #6). Emails use the reserved .test domain.
 -- Seeded documents all use the period 2612.
 
 insert into branches (id, name, code) values
@@ -182,7 +182,8 @@ on conflict do nothing;
 -- Ledger. purchase +qty for received purchase orders; sale -qty for every
 -- order past pending; return +qty for cancelled and refunded orders; one
 -- adjustment per branch. Pending and draft documents have none.
-insert into stock_movements (id, branch_id, variant_id, delta, reason, order_id, purchase_order_id, staff_id, note) values
+create temporary table seed_movements (like stock_movements including defaults) on commit drop;
+insert into seed_movements (id, branch_id, variant_id, delta, reason, order_id, purchase_order_id, staff_id, note) values
   ('01940e00-0000-7000-8000-000000000001', '01940100-0000-7000-8000-000000000001', '01940700-0000-7000-8000-000000000001', 20, 'purchase', null, '01940a00-0000-7000-8000-000000000001', '01940300-0000-7000-8000-000000000002', null),
   ('01940e00-0000-7000-8000-000000000002', '01940100-0000-7000-8000-000000000001', '01940700-0000-7000-8000-000000000002', 30, 'purchase', null, '01940a00-0000-7000-8000-000000000001', '01940300-0000-7000-8000-000000000002', null),
   ('01940e00-0000-7000-8000-000000000003', '01940100-0000-7000-8000-000000000001', '01940700-0000-7000-8000-000000000003', 20, 'purchase', null, '01940a00-0000-7000-8000-000000000001', '01940300-0000-7000-8000-000000000002', null),
@@ -213,20 +214,24 @@ insert into stock_movements (id, branch_id, variant_id, delta, reason, order_id,
   ('01940e00-0000-7000-8000-00000000001c', '01940100-0000-7000-8000-000000000002', '01940700-0000-7000-8000-000000000008', -6, 'adjustment', null, null, '01940300-0000-7000-8000-000000000001', 'Stocktake: damaged stock written off, none left')
 on conflict do nothing;
 
--- Stock levels are derived from the ledger, never typed. The id is a stable
--- UUIDv7-shaped hash of branch and variant so a reseed produces the same row.
-insert into stock_levels (id, branch_id, variant_id, on_hand)
+-- Levels are made by the ledger: inserting a movement moves its level (a
+-- trigger), and no statement may set on_hand. The levels are created at 0
+-- first, with a stable UUIDv7-shaped hash of branch and variant for the id, so a
+-- reseed produces the same row; the movements then fill them. A movement that
+-- is already there changes nothing.
+insert into stock_levels (id, branch_id, variant_id)
 select (substr(h, 1, 12) || '7' || substr(h, 14, 3) || '8' || substr(h, 18, 3) || substr(h, 21, 12))::uuid,
-       branch_id, variant_id, on_hand
+       branch_id, variant_id
 from (
-    select branch_id, variant_id, sum(delta)::integer as on_hand,
+    select distinct branch_id, variant_id,
            md5('stock_levels:' || branch_id::text || ':' || variant_id::text) as h
-    from stock_movements
-    group by branch_id, variant_id
+    from seed_movements
 ) derived
-on conflict (branch_id, variant_id) do update
-    set on_hand = excluded.on_hand, updated_at = now(), version = stock_levels.version + 1
-    where stock_levels.on_hand is distinct from excluded.on_hand;
+on conflict (branch_id, variant_id) do nothing;
+
+insert into stock_movements
+select * from seed_movements order by id
+on conflict do nothing;
 
 -- Counters match the highest number used, so the next allocation does not collide.
 insert into document_counters (branch_id, kind, period, last_value) values
