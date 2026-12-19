@@ -179,6 +179,19 @@ valid or not.
   a second `;`, a tenant table it cannot place, or a statement without a
   `-- name: X :kind` line it fails with "too complex", and the query goes in
   the test's `exempt` map with a reason.
+- **The isolation suite** (`internal/contract/isolation_test.go`) is driven
+  from the route table: every tenant route is called in branch A with the id
+  of a record of branch B (404, record unchanged; the same call in B succeeds),
+  every list is checked for leaks in page, cursor, `ids` and match-all `or`
+  group modes with `total` equal to A's count, and a caller of A only gets the
+  same 403 for B as for an unknown branch. A new route of a known resource
+  needs nothing. A new branch resource needs its URL segment in
+  `tenant.Resources` and an entry in `isolationFixtures`
+  (`isolation_fixtures_test.go`: a `create` for a record in a branch, the path
+  placeholders, `matchAll`); without it the suite fails and says what to add.
+  A route under a `tenant.Resources` segment that is not `HandleTenant` fails
+  too. A tenant route with no record id that is not a `GET` list has no check
+  yet and fails the suite until one is written.
 - **Answers.** 400: the header is missing, empty, not a uuid or sent twice. 403
   `no access to this branch`: the branch does not exist, is inactive or is not
   assigned to the staff member (one answer for the three, so existence is not
