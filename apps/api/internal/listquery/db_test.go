@@ -132,7 +132,7 @@ func parse(t *testing.T, r listquery.Resource, kv ...string) listquery.Query {
 func listed(t *testing.T, pool *pgxpool.Pool, filters string) []string {
 	t.Helper()
 	q := parse(t, products, "filters", filters, "per_page", "100")
-	sql, args := q.Select("p.id::text", productsFrom, listquery.Cond{})
+	sql, args, _ := q.Select("p.id::text", productsFrom, listquery.Cond{})
 	got := idsOf(t, pool, sql, args...)
 	slices.Sort(got)
 	return got
@@ -341,19 +341,19 @@ func TestPageModeCoversEveryRowOnce(t *testing.T) {
 				}
 				var walked []string
 				all := parse(t, products, append(kv, "page", "1", "per_page", "3")...)
-				countSQL, countArgs := all.Count(productsFrom, base)
+				countSQL, countArgs, _ := all.Count(productsFrom, base)
 				var total int
 				if err := pool.QueryRow(context.Background(), countSQL, countArgs...).Scan(&total); err != nil {
 					t.Fatal(err)
 				}
 				for page := 1; page <= (total+2)/3+1; page++ {
 					q := parse(t, products, append(kv, "page", fmt.Sprint(page), "per_page", "3")...)
-					sql, args := q.Select("p.id::text", productsFrom, base)
+					sql, args, _ := q.Select("p.id::text", productsFrom, base)
 					walked = append(walked, idsOf(t, pool, sql, args...)...)
 				}
 				// the same statement without paging, in the same order
 				q := parse(t, products, append(kv, "per_page", "100")...)
-				sql, args := q.Select("p.id::text", productsFrom, base)
+				sql, args, _ := q.Select("p.id::text", productsFrom, base)
 				if want := idsOf(t, pool, sql, args...); !reflect.DeepEqual(walked, want) || len(walked) != total {
 					t.Fatalf("pages walked %d rows, one big page %d, count %d; equal order: %v",
 						len(walked), len(want), total, reflect.DeepEqual(walked, want))
@@ -378,7 +378,7 @@ func TestSortWithTiesIsStableAndTotal(t *testing.T) {
 		"-status": "p.status desc, p.id desc",
 	} {
 		q := parse(t, products, "sort", sortParam, "per_page", "100")
-		sql, args := q.Select("p.id::text", productsFrom, listquery.Cond{})
+		sql, args, _ := q.Select("p.id::text", productsFrom, listquery.Cond{})
 		got := idsOf(t, pool, sql, args...)
 		want := idsOf(t, pool, "select p.id::text from "+productsFrom+" order by "+order)
 		if !reflect.DeepEqual(got, want) {
@@ -415,7 +415,7 @@ func TestCursorModeVisitsEveryRowOnce(t *testing.T) {
 					kv = append(kv, "filters", filters)
 				}
 				q := parse(t, movements, kv...)
-				sql, args := q.Select("m.id", "stock_movements m", listquery.Cond{})
+				sql, args, _ := q.Select("m.id", "stock_movements m", listquery.Cond{})
 				rows, err := pool.Query(ctx, sql, args...)
 				if err != nil {
 					t.Fatalf("%s: %v", sql, err)
@@ -466,7 +466,7 @@ func TestCursorModeExactMultipleEndsWithNoCursor(t *testing.T) {
 	}
 	type row struct{ ID uuid.UUID }
 	q := parse(t, movements, "cursor", "", "per_page", fmt.Sprint(n))
-	sql, args := q.Select("m.id", "stock_movements m", listquery.Cond{})
+	sql, args, _ := q.Select("m.id", "stock_movements m", listquery.Cond{})
 	rows, err := pool.Query(context.Background(), sql, args...)
 	if err != nil {
 		t.Fatal(err)
@@ -492,7 +492,7 @@ func TestManyModeReturnsExactlyTheRequestedIDs(t *testing.T) {
 	want := []string{all[0], all[3], all[5]}
 	missing := uuid.New().String()
 	q := parse(t, products, "ids", strings.Join([]string{want[0], missing, want[1], want[2], want[0]}, ","))
-	sql, args := q.Select("p.id::text", productsFrom, listquery.Cond{})
+	sql, args, _ := q.Select("p.id::text", productsFrom, listquery.Cond{})
 	got := idsOf(t, pool, sql, args...)
 	slices.Sort(got)
 	slices.Sort(want)
@@ -500,7 +500,7 @@ func TestManyModeReturnsExactlyTheRequestedIDs(t *testing.T) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 	// the caller's own condition still applies
-	sql, args = q.Select("p.id::text", productsFrom, listquery.Cond{SQL: "p.id <> $1", Args: []any{want[0]}})
+	sql, args, _ = q.Select("p.id::text", productsFrom, listquery.Cond{SQL: "p.id <> $1", Args: []any{want[0]}})
 	if got := idsOf(t, pool, sql, args...); len(got) != 2 {
 		t.Fatalf("base condition ignored in many mode: %v", got)
 	}
@@ -511,7 +511,7 @@ func TestBaseConditionCombinesWithFilters(t *testing.T) {
 	q := parse(t, products, "per_page", "100", "sort", "price",
 		"filters", `[`+f("price", "gt", `15000`)+`,`+f("name", "contains", `"a"`)+`]`)
 	base := listquery.Cond{SQL: "p.status <> $1", Args: []any{"archived"}}
-	sql, args := q.Select("p.id::text", productsFrom, base)
+	sql, args, _ := q.Select("p.id::text", productsFrom, base)
 	if !strings.Contains(sql, "p.status <> $1") || !strings.Contains(sql, "$2") || !strings.Contains(sql, "$3") {
 		t.Fatalf("placeholders: %s", sql)
 	}
@@ -521,7 +521,7 @@ func TestBaseConditionCombinesWithFilters(t *testing.T) {
 	if !reflect.DeepEqual(got, want) || len(got) == 0 {
 		t.Fatalf("got %d rows, hand-written SQL returns %d", len(got), len(want))
 	}
-	countSQL, countArgs := q.Count(productsFrom, base)
+	countSQL, countArgs, _ := q.Count(productsFrom, base)
 	var n int
 	if err := pool.QueryRow(context.Background(), countSQL, countArgs...).Scan(&n); err != nil || n != len(want) {
 		t.Fatalf("count %d (%v), want %d", n, err, len(want))

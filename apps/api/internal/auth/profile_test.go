@@ -1,6 +1,7 @@
 package auth_test
 
 import (
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -70,6 +71,17 @@ func TestPermissions(t *testing.T) {
 	r = owner.do("GET", "/api/v1/auth/permissions", nil)
 	if r.status != 422 || len(r.fieldErrors("X-Branch-Id")) == 0 {
 		t.Errorf("missing header: %d %s", r.status, r.body)
+	}
+	// A header sent twice is refused whichever value comes first, even when
+	// both are branches the caller may use.
+	for name, values := range map[string][2]string{"owned then owned": {bkkBranch, cnxBranch}, "owned then other": {cnxBranch, bkkBranch}, "same twice": {bkkBranch, bkkBranch}} {
+		r := owner.do("GET", "/api/v1/auth/permissions", nil, func(req *http.Request) {
+			req.Header.Add("X-Branch-Id", values[0])
+			req.Header.Add("X-Branch-Id", values[1])
+		})
+		if r.status != 422 || len(r.fieldErrors("X-Branch-Id")) == 0 {
+			t.Errorf("repeated header (%s): %d %s", name, r.status, r.body)
+		}
 	}
 	if r := e.do("GET", "/api/v1/auth/permissions", nil, header("X-Branch-Id", bkkBranch)); r.status != 401 {
 		t.Errorf("without a session: %d", r.status)

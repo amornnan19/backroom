@@ -39,7 +39,7 @@ func TestHostileNamesAreRejected(t *testing.T) {
 			}
 			q, err := Parse(v, productResource)
 			if err == nil {
-				t.Errorf("hostile #%d as %s accepted: %s", i, name, q.OrderBy())
+				t.Errorf("hostile #%d as %s accepted: %s", i, name, q.orderBy())
 			}
 		}
 	}
@@ -52,7 +52,7 @@ func TestHostileValuesStayInArguments(t *testing.T) {
 		OpNcontainss, OpStartswith, OpNstartswith, OpStartswiths, OpNstartswiths,
 		OpEndswith, OpNendswith, OpEndswiths, OpNendswiths} {
 		base := mustParse(t, filters(`[`+f("name", string(op), `"x"`)+`]`))
-		baseSQL, _ := base.Where(1)
+		baseSQL, _ := base.whereClause(1)
 		for i, h := range hostile {
 			if strings.ContainsRune(h, 0) || len(h) > 200 {
 				continue // rejected by the value rules, see TestFilterErrors
@@ -62,7 +62,7 @@ func TestHostileValuesStayInArguments(t *testing.T) {
 				t.Errorf("%s hostile #%d: %v", op, i, err)
 				continue
 			}
-			sql, args := q.Where(1)
+			sql, args := q.whereClause(1)
 			if sql != baseSQL {
 				t.Errorf("%s hostile #%d changed the SQL: %q", op, i, sql)
 			}
@@ -81,7 +81,7 @@ func TestHostileValuesStayInArguments(t *testing.T) {
 		if err != nil {
 			t.Fatalf("in hostile #%d: %v", i, err)
 		}
-		sql, args := q.Where(1)
+		sql, args := q.whereClause(1)
 		if sql != "where p.sku = any($1)" || args[0].([]string)[0] != h {
 			t.Errorf("in hostile #%d: %q %v", i, sql, args)
 		}

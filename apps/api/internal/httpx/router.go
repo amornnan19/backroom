@@ -7,8 +7,13 @@ import (
 	"sync"
 )
 
-// Route is one method and path the server answers.
-type Route struct{ Method, Path string }
+// Route is one method and path the server answers. Tenant is true for a route
+// registered with HandleTenant: it answers only for a branch the signed-in
+// staff member belongs to.
+type Route struct {
+	Method, Path string
+	Tenant       bool
+}
 
 // Router registers handlers on a mux and records what it registered, so the
 // code can state which routes it serves (the contract test compares that with
@@ -21,6 +26,7 @@ type Router struct {
 	mux    *http.ServeMux
 	state  *routerState
 	header http.Header // set on every response of the paths this Router created
+	tenant func(http.Handler) http.Handler
 }
 
 type routerState struct {
@@ -45,13 +51,36 @@ func (r *Router) WithHeader(key, value string) *Router {
 		h = http.Header{}
 	}
 	h.Set(key, value)
-	return &Router{mux: r.mux, state: r.state, header: h}
+	return &Router{mux: r.mux, state: r.state, header: h, tenant: r.tenant}
+}
+
+// WithTenant returns a Router that shares this one's mux and state and
+// registers HandleTenant routes behind wrap, which must authenticate the
+// request and check its branch (tenant.Handler.Chain builds it). It is set
+// once, where the Router is wired, so no route can be registered as tenant
+// scoped without the branch check.
+func (r *Router) WithTenant(wrap func(http.Handler) http.Handler) *Router {
+	return &Router{mux: r.mux, state: r.state, header: r.header, tenant: wrap}
 }
 
 // Handle serves method and path with h. Any other method on the path is
 // answered with 405 and an Allow header. Registering the same method and path
 // twice panics, as the mux does.
 func (r *Router) Handle(method, path string, h http.Handler) {
+	r.register(method, path, h, false)
+}
+
+// HandleTenant is Handle for a tenant-scoped route: h runs behind the wrapper
+// given to WithTenant, and the route is recorded with Tenant set. It panics on
+// a Router without one.
+func (r *Router) HandleTenant(method, path string, h http.Handler) {
+	if r.tenant == nil {
+		panic("httpx: HandleTenant on a Router without WithTenant")
+	}
+	r.register(method, path, r.tenant(h), true)
+}
+
+func (r *Router) register(method, path string, h http.Handler, tenant bool) {
 	s := r.state
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -82,7 +111,7 @@ func (r *Router) Handle(method, path string, h http.Handler) {
 		panic("httpx: route registered twice: " + method + " " + path)
 	}
 	methods[method] = h
-	s.routes = append(s.routes, Route{Method: method, Path: path})
+	s.routes = append(s.routes, Route{Method: method, Path: path, Tenant: tenant})
 }
 
 // Routes returns every method and path registered so far, in registration

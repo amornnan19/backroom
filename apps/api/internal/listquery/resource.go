@@ -119,6 +119,12 @@ type Resource struct {
 	IDColumn    string           // e.g. "p.id"; the tie-breaker and cursor column
 	AllowPage   bool
 	AllowCursor bool
+
+	// BranchColumn, e.g. "sl.branch_id", marks a tenant-scoped resource. Its
+	// lists are built only with SelectScoped and CountScoped, which limit the
+	// rows to one branch; Select and Count refuse it. A resource without one is
+	// global and is built only with Select and Count.
+	BranchColumn string
 }
 
 // Validate checks a definition. It is meant for a start-up check or a test.

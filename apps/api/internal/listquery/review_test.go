@@ -55,8 +55,8 @@ func TestGroupKeyIsAcceptedAndIgnored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws, wa := with.Where(1)
-	os, oa := without.Where(1)
+	ws, wa := with.whereClause(1)
+	os, oa := without.whereClause(1)
 	if ws != os || len(wa) != len(oa) {
 		t.Errorf("key changed the query: %q vs %q", ws, os)
 	}

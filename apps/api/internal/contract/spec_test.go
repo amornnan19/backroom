@@ -27,7 +27,9 @@ import (
 	"github.com/amornnan19/backroom/apps/api/internal/httpx"
 	"github.com/amornnan19/backroom/apps/api/internal/mailer"
 	"github.com/amornnan19/backroom/apps/api/internal/products"
+	"github.com/amornnan19/backroom/apps/api/internal/stock"
 	"github.com/amornnan19/backroom/apps/api/internal/suppliers"
+	"github.com/amornnan19/backroom/apps/api/internal/tenant"
 	"github.com/amornnan19/backroom/apps/api/internal/uploads"
 )
 
@@ -83,8 +85,8 @@ func unreachablePool(t *testing.T) *pgxpool.Pool {
 
 func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
-// server is the real router: httpserver.Build with the auth, suppliers, categories, products and uploads
-// routes, as cmd/api builds it.
+// server is the real router: httpserver.Build with the auth, suppliers, categories, products, uploads and
+// stock level routes, as cmd/api builds it.
 type server struct {
 	*httptest.Server
 	routes []httpx.Route
@@ -105,6 +107,8 @@ func newServerWith(t *testing.T, pool *pgxpool.Pool, mail mailer.Mailer, readTim
 	sup := suppliers.New(pool, log)
 	cat := categories.New(pool, log)
 	prod := products.New(pool, log)
+	stk := stock.New(pool, log)
+	tn := tenant.New(pool, log)
 	up, err := uploads.New(pool, log, filepath.Join(t.TempDir(), "uploads"))
 	if err != nil {
 		t.Fatalf("uploads: %v", err)
@@ -119,6 +123,7 @@ func newServerWith(t *testing.T, pool *pgxpool.Pool, mail mailer.Mailer, readTim
 		cat.Register(r, h.Authenticated)
 		prod.Register(r, h.Authenticated)
 		up.Register(r, h.Authenticated)
+		stk.Register(r.WithTenant(tn.Chain(h.Authenticated)))
 	})
 	ts := httptest.NewServer(srv.Handler)
 	t.Cleanup(ts.Close)

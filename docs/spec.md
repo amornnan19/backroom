@@ -237,11 +237,14 @@ issue; until then `MAILER=none` (default) logs that mail is not configured and
 
 - The active branch is part of the SPA URL (`/b/{branchCode}/orders`) and is
   sent on every request as `X-Branch-Id`.
-- The API checks the header against `staff_branches` on every request; a
-  branch the staff member does not belong to returns 403.
+- The API checks the header against `staff_branches` on every request. A
+  missing, empty, malformed or repeated header returns 400; a branch the staff
+  member does not belong to, or one that does not exist or is inactive, returns
+  the same 403, so existence is not revealed.
 - Tenant-scoped resources (`stock_levels`, `stock_movements`,
   `purchase_orders`, `orders`) are always filtered by it. A record of another
-  branch returns 404, not 403.
+  branch returns 404, not 403. `GET /stock-levels` and `GET /stock-levels/{id}`
+  (read-only) are the first of them; movements and adjustments follow.
 - Global resources (`products`, `categories`, `suppliers`, `customers`) ignore
   the header for reads; writes need a role with the matching permission.
 

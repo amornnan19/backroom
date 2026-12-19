@@ -54,12 +54,12 @@ func init() {
 // their placeholders are not numbered 1..n in order with one argument each.
 func checkSQL(t testing.TB, q Query) {
 	t.Helper()
-	where, wargs := q.Where(1)
-	limit, largs := q.LimitOffset(len(wargs) + 1)
+	where, wargs := q.whereClause(1)
+	limit, largs := q.limitOffset(len(wargs) + 1)
 	if !reWhere.MatchString(where) {
 		t.Fatalf("where outside the grammar: %q", where)
 	}
-	if o := q.OrderBy(); !reOrder.MatchString(o) {
+	if o := q.orderBy(); !reOrder.MatchString(o) {
 		t.Fatalf("order by outside the grammar: %q", o)
 	}
 	if !reLimit.MatchString(limit) {

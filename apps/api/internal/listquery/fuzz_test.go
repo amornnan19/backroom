@@ -39,7 +39,7 @@ func FuzzParse(f *testing.F) {
 		}
 		checkSQL(t, q)
 		if q.Mode != ModeCursor {
-			if sql, args := q.Count("products p", Cond{SQL: "p.x = $1", Args: []any{1}}); sql == "" || len(args) < 1 {
+			if sql, args, _ := q.Count("products p", Cond{SQL: "p.x = $1", Args: []any{1}}); sql == "" || len(args) < 1 {
 				t.Fatalf("count: %q %v", sql, args)
 			}
 		}

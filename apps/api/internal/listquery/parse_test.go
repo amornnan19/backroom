@@ -121,20 +121,20 @@ func TestSortOrder(t *testing.T) {
 		if c.v != "" {
 			v = vals("sort", c.v)
 		}
-		if got := mustParse(t, v).OrderBy(); got != c.want {
+		if got := mustParse(t, v).orderBy(); got != c.want {
 			t.Errorf("sort %q: %s, want %s", c.v, got, c.want)
 		}
 	}
 	r := productResource
 	r.DefaultSort = nil
 	q, _ := Parse(vals(), r)
-	if got := q.OrderBy(); got != "order by p.id desc" {
+	if got := q.orderBy(); got != "order by p.id desc" {
 		t.Errorf("no default sort: %s", got)
 	}
-	if got := mustParse(t, vals("cursor", "")).OrderBy(); got != "order by p.id desc" {
+	if got := mustParse(t, vals("cursor", "")).orderBy(); got != "order by p.id desc" {
 		t.Errorf("cursor order: %s", got)
 	}
-	if got := mustParse(t, vals("ids", uuidA)).OrderBy(); got != "order by p.id asc" {
+	if got := mustParse(t, vals("ids", uuidA)).orderBy(); got != "order by p.id asc" {
 		t.Errorf("many order: %s", got)
 	}
 }
@@ -147,21 +147,21 @@ func TestSortByIDColumnIsNotRepeated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := q.OrderBy(); got != "order by p.id desc" {
+	if got := q.orderBy(); got != "order by p.id desc" {
 		t.Fatalf("%s", got)
 	}
 }
 
 func TestLimitOffset(t *testing.T) {
-	sql, args := mustParse(t, vals("page", "3", "per_page", "10")).LimitOffset(4)
+	sql, args := mustParse(t, vals("page", "3", "per_page", "10")).limitOffset(4)
 	if sql != "limit $4 offset $5" || fmt.Sprint(args) != "[10 20]" {
 		t.Fatalf("%s %v", sql, args)
 	}
-	sql, args = mustParse(t, vals("cursor", "", "per_page", "10")).LimitOffset(1)
+	sql, args = mustParse(t, vals("cursor", "", "per_page", "10")).limitOffset(1)
 	if sql != "limit $1" || fmt.Sprint(args) != "[11]" { // per_page + 1
 		t.Fatalf("%s %v", sql, args)
 	}
-	if sql, args = mustParse(t, vals("ids", uuidA)).LimitOffset(1); sql != "" || args != nil {
+	if sql, args = mustParse(t, vals("ids", uuidA)).limitOffset(1); sql != "" || args != nil {
 		t.Fatalf("many: %s %v", sql, args)
 	}
 }
@@ -173,7 +173,7 @@ func TestCursorRoundTrip(t *testing.T) {
 		t.Fatalf("round trip: %v %v", got, ok)
 	}
 	q := mustParse(t, vals("cursor", EncodeCursor(id)))
-	where, args := q.Where(1)
+	where, args := q.whereClause(1)
 	if where != "where p.id < $1" || fmt.Sprint(args) != "["+uuidA+"]" {
 		t.Fatalf("%s %v", where, args)
 	}

@@ -1,6 +1,7 @@
 package listquery
 
 import (
+	"errors"
 	"net/url"
 	"strconv"
 	"strings"
@@ -50,9 +51,10 @@ type Query struct {
 	hasCursor bool
 	ids       []string // many mode, canonical uuids
 
-	idCol string
-	sorts []sortKey
-	conds []cond
+	idCol     string
+	branchCol string // the Resource's BranchColumn
+	sorts     []sortKey
+	conds     []cond
 }
 
 func fail(key, msg string) error {
@@ -79,7 +81,7 @@ func Parse(v url.Values, r Resource) (Query, error) {
 	}
 	has := func(k string) bool { _, ok := val[k]; return ok }
 
-	q := Query{idCol: r.IDColumn}
+	q := Query{idCol: r.IDColumn, branchCol: r.BranchColumn}
 	switch {
 	case has("ids"):
 		for _, k := range listParams {
@@ -251,9 +253,9 @@ func (q Query) conditions(n int) (string, []any) {
 	return strings.Join(parts, " and "), args
 }
 
-// Where returns "where <conditions>", numbering placeholders from $startAt,
+// whereClause returns "where <conditions>", numbering placeholders from $startAt,
 // or "" when there is nothing to filter.
-func (q Query) Where(startAt int) (sql string, args []any) {
+func (q Query) whereClause(startAt int) (sql string, args []any) {
 	cond, args := q.conditions(startAt)
 	if cond == "" {
 		return "", nil
@@ -261,9 +263,9 @@ func (q Query) Where(startAt int) (sql string, args []any) {
 	return "where " + cond, args
 }
 
-// OrderBy returns the "order by" clause. It always ends with the id column, so
+// orderBy returns the "order by" clause. It always ends with the id column, so
 // the order is total and paging is deterministic.
-func (q Query) OrderBy() string {
+func (q Query) orderBy() string {
 	keys := make([]string, len(q.sorts))
 	for i, k := range q.sorts {
 		keys[i] = k.col + " asc"
@@ -274,10 +276,10 @@ func (q Query) OrderBy() string {
 	return "order by " + strings.Join(keys, ", ")
 }
 
-// LimitOffset returns the "limit ... offset ..." clause with its arguments,
+// limitOffset returns the "limit ... offset ..." clause with its arguments,
 // numbering placeholders from $startAt. Many mode has none. Cursor mode asks
 // for one row more than per_page; Page drops it.
-func (q Query) LimitOffset(startAt int) (string, []any) {
+func (q Query) limitOffset(startAt int) (string, []any) {
 	n := strconv.Itoa(startAt)
 	switch q.Mode {
 	case ModePage:
@@ -312,13 +314,63 @@ func (q Query) where(base Cond) (string, []any) {
 	return "", args
 }
 
+// Scoper is what a tenant-scoped list needs of a scope: the branch it is
+// limited to (tenant.Scope). A zero id matches no row.
+type Scoper interface{ BranchID() uuid.UUID }
+
+func (q Query) refuseScoped() error {
+	if q.branchCol != "" {
+		return httpx.Internal(errors.New("listquery: a tenant-scoped resource needs SelectScoped or CountScoped"))
+	}
+	return nil
+}
+
+// scopedBase returns base with the branch predicate ANDed on the outside: the
+// result is the base condition of where, which sits outside every filter and
+// group of the caller's request, so no filter can widen it.
+func (q Query) scopedBase(s Scoper, base Cond) (Cond, error) {
+	if q.branchCol == "" {
+		return Cond{}, httpx.Internal(errors.New("listquery: SelectScoped or CountScoped on a resource without BranchColumn"))
+	}
+	branch := uuid.Nil // a nil scope matches nothing, like the zero Scope
+	if s != nil {
+		branch = s.BranchID()
+	}
+	args := append(append([]any(nil), base.Args...), branch.String())
+	pred := q.branchCol + " = $" + strconv.Itoa(len(args))
+	if base.SQL != "" {
+		pred = "(" + base.SQL + ") and " + pred
+	}
+	return Cond{SQL: pred, Args: args}, nil
+}
+
 // Select returns "select columns from from [where ...] order by ... [limit
 // ...]" and its arguments. columns and from are trusted text from the
-// caller; base comes first, so its placeholders keep their numbers.
-func (q Query) Select(columns, from string, base Cond) (sql string, args []any) {
+// caller; base comes first, so its placeholders keep their numbers. It is an
+// error for a tenant-scoped resource: use SelectScoped.
+func (q Query) Select(columns, from string, base Cond) (sql string, args []any, err error) {
+	if err := q.refuseScoped(); err != nil {
+		return "", nil, err
+	}
+	sql, args = q.selectSQL(columns, from, base)
+	return sql, args, nil
+}
+
+// SelectScoped is Select for a tenant-scoped resource, limited to the branch
+// of s. It is an error for a resource without a BranchColumn.
+func (q Query) SelectScoped(s Scoper, columns, from string, base Cond) (sql string, args []any, err error) {
+	base, err = q.scopedBase(s, base)
+	if err != nil {
+		return "", nil, err
+	}
+	sql, args = q.selectSQL(columns, from, base)
+	return sql, args, nil
+}
+
+func (q Query) selectSQL(columns, from string, base Cond) (sql string, args []any) {
 	where, args := q.where(base)
-	sql = "select " + columns + " from " + from + where + " " + q.OrderBy()
-	if limit, largs := q.LimitOffset(len(args) + 1); limit != "" {
+	sql = "select " + columns + " from " + from + where + " " + q.orderBy()
+	if limit, largs := q.limitOffset(len(args) + 1); limit != "" {
 		sql += " " + limit
 		args = append(args, largs...)
 	}
@@ -327,8 +379,26 @@ func (q Query) Select(columns, from string, base Cond) (sql string, args []any) 
 
 // Count returns the statement that counts the rows the filters match, for the
 // total of a page-mode response. It is not available in cursor mode, which has
-// no total.
-func (q Query) Count(from string, base Cond) (sql string, args []any) {
+// no total. It is an error for a tenant-scoped resource: use CountScoped.
+func (q Query) Count(from string, base Cond) (sql string, args []any, err error) {
+	if err := q.refuseScoped(); err != nil {
+		return "", nil, err
+	}
+	sql, args = q.countSQL(from, base)
+	return sql, args, nil
+}
+
+// CountScoped is Count for a tenant-scoped resource, limited to the branch of s.
+func (q Query) CountScoped(s Scoper, from string, base Cond) (sql string, args []any, err error) {
+	base, err = q.scopedBase(s, base)
+	if err != nil {
+		return "", nil, err
+	}
+	sql, args = q.countSQL(from, base)
+	return sql, args, nil
+}
+
+func (q Query) countSQL(from string, base Cond) (sql string, args []any) {
 	if q.Mode == ModeCursor {
 		panic("listquery: Count is not available in cursor mode")
 	}
