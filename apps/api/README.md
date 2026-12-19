@@ -442,11 +442,29 @@ is locked in these transactions.
 ## Products (`internal/products`)
 
 Products and their variants, read and written as one document. Global (no
-branch), behind `(*auth.Handler).Authenticated` like suppliers, and with no
-permission check yet (`TODO(#21, #22)`). **Until field-level permissions
-arrive, `cost_price` is returned to, filterable by and sortable by every
-signed-in staff member.** When it is hidden without `products:view_cost`, the
-field must also be left out of the `Resource` passed to `listquery.Parse`.
+branch), and every route names its permission (see Permissions).
+
+**`cost_price` is a field-level permission (`products:view_cost`).** The
+caller's global permissions are read once per request by `access.Guard.Global`
+and stored in the context: a handler asks `access.FromContext(ctx)` and
+`Has(perm)`, never the database again. Without it:
+
+- the key `cost_price` is absent (not `null`, not `0`) from every product in
+  every response: list, show, create, update, the three bulk routes. Any new
+  response that embeds a product must go through `representRow(row,
+  showCost)`;
+- the list's `Resource` is built without the field (`resourceNoCost`), so
+  filtering or sorting on it is the 422 an unknown field gets;
+- a body that contains the key at all (any value, `null` and `0` included) is
+  422 `cost_price: ["is not allowed"]` (bulk: `items.<i>.cost_price`) and
+  nothing is written. With the key absent, create stores 0 and update leaves
+  the column alone.
+
+The permission is the any-branch union, like the other global permissions. A
+request that did not pass `Guard.Global` holds nothing. The contract test
+`TestCostPriceIsAbsentFromEveryResponseWithoutViewCost` walks the route table
+and scans every products and stock level response for the key; a route added
+without an entry in it fails.
 
 | Endpoint | Behaviour |
 |---|---|
