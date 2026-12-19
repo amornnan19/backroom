@@ -9,7 +9,7 @@ MIGRATIONS_DIR ?= apps/api/migrations
 GOOSE := go run github.com/pressly/goose/v3/cmd/goose@v3.30.2
 
 .DEFAULT_GOAL := help
-.PHONY: help env db-up db-down db-reset db-psql migrate migrate-down generate generate-check seed run test test-db check test-timing admin-generate
+.PHONY: help env db-up db-down db-reset db-psql migrate migrate-down generate generate-check seed run test test-db test-db-cool check test-timing admin-generate
 
 help: ## List the targets
 	@awk 'BEGIN { FS = ":.*## " } /^[a-z-]+:.*## / { printf "  %-14s %s\n", $$1, $$2 }' $(firstword $(MAKEFILE_LIST))
@@ -58,9 +58,15 @@ run: ## Run the API
 test: ## Run the API tests
 	cd apps/api && go test -race ./...
 
+# Packages tested at once; see test-db-cool.
+TEST_P ?= 4
+
 test-db: ## Run the API tests including the database tests (needs make db-up)
 	@test -n "$$DATABASE_URL" || { echo "DATABASE_URL is not set: run 'make env'"; exit 1; }
-	cd apps/api && TEST_DATABASE_URL="$$DATABASE_URL" REQUIRE_DB=1 go test -race -count=1 -p 4 ./...
+	cd apps/api && TEST_DATABASE_URL="$$DATABASE_URL" REQUIRE_DB=1 go test -race -count=1 -p $(TEST_P) ./...
+
+test-db-cool: ## The same, one package at a time on three cores (a laptop that overheats)
+	@$(MAKE) --no-print-directory test-db TEST_P=1 GOMAXPROCS=3
 
 test-timing: ## Run the response-time comparisons alone and serially (needs make db-up)
 	@test -n "$$DATABASE_URL" || { echo "DATABASE_URL is not set: run 'make env'"; exit 1; }

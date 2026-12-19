@@ -38,8 +38,8 @@ func build(cfg config.Config, log *slog.Logger, db Pinger, pingTimeout time.Dura
 	mux := http.NewServeMux()
 	router := httpx.NewRouter(mux)
 	for _, m := range []string{http.MethodGet, http.MethodHead} {
-		router.Handle(m, "/healthz", healthz(log, db, pingTimeout))
-		router.Handle(m, "/readyz", readyz(log, db, pingTimeout))
+		router.Handle(m, "/healthz", httpx.Public("liveness probe"), healthz(log, db, pingTimeout))
+		router.Handle(m, "/readyz", httpx.Public("readiness probe"), readyz(log, db, pingTimeout))
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		httpx.Write(w, httpx.NotFound())

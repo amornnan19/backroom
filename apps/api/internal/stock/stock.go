@@ -57,12 +57,10 @@ func New(pool *pgxpool.Pool, log *slog.Logger) *Handler {
 }
 
 // Register adds the routes to r as tenant-scoped routes (r must come from
-// httpx.Router.WithTenant).
+// httpx.Router.WithGuard).
 func (h *Handler) Register(r *httpx.Router) {
-	// TODO(#22): any signed-in staff member of the branch may use these routes
-	// until roles and permissions arrive.
-	r.HandleTenant(http.MethodGet, basePath, httpx.Handle(h.log, h.list))
-	r.HandleTenant(http.MethodGet, basePath+"/{id}", httpx.Handle(h.log, h.get))
+	r.HandleTenant(http.MethodGet, basePath, httpx.Require("stock:list"), httpx.Handle(h.log, h.list))
+	r.HandleTenant(http.MethodGet, basePath+"/{id}", httpx.Require("stock:show"), httpx.Handle(h.log, h.get))
 }
 
 type ref struct {

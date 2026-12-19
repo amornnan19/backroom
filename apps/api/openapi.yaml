@@ -5,7 +5,8 @@ info:
   description: |
     The back office API. This document describes what the server serves today:
     the health endpoints, `/api/v1/auth`, `/api/v1/suppliers`, `/api/v1/categories`,
-    `/api/v1/products` and `/api/v1/uploads`. It is checked against the code by
+    `/api/v1/products`, `/api/v1/uploads`, `/api/v1/stock-levels`,
+    `/api/v1/roles` and `/api/v1/permissions`. It is checked against the code by
     the tests in `internal/contract`; a route and its documentation land in the
     same change.
 
@@ -67,6 +68,19 @@ info:
     member cannot use is a 403 (the same answer for a branch that does not
     exist, is inactive or is not assigned). A record that does not exist, or
     belongs to another branch, is a 404. A stale `version` or an illegal status change is a 409.
+
+    ## Permissions
+
+    Every operation carries `x-permission`: a permission string
+    (`resource:action`), a list meaning "any of", `public` (no session) or
+    `any-staff` (any signed-in staff member). A caller without the permission
+    gets 403 `forbidden`, after the session and CSRF checks and before the
+    request is validated. Permissions are read on every request. A route on
+    global data (everything but tenant-scoped resources) is allowed when any of
+    the staff member's assignments to an active branch grants the permission,
+    whatever `X-Branch-Id` says; a tenant-scoped route needs it in the role the
+    staff member holds in the branch of `X-Branch-Id`. The assignment routes
+    need `staff:edit` in the branch of their path.
 servers:
   - url: /
 tags:
@@ -84,10 +98,13 @@ tags:
     description: Product images. Not tied to a branch.
   - name: Stock levels
     description: On-hand and reserved stock per variant in the active branch (read-only).
+  - name: Roles
+    description: Roles, the permission catalogue and the role a staff member holds in a branch.
 paths:
   /healthz:
     get:
       operationId: getHealthz
+      x-permission: public
       summary: Liveness probe
       description: |
         Always 200 while the process serves. `database` says whether the
@@ -108,6 +125,7 @@ paths:
   /readyz:
     get:
       operationId: getReadyz
+      x-permission: public
       summary: Readiness probe
       description: 200 when the database answers a ping, 503 when it does not.
       tags: [Health]
@@ -128,6 +146,7 @@ paths:
   /api/v1/auth/login:
     post:
       operationId: login
+      x-permission: public
       summary: Sign in with email and password
       description: |
         Every identity failure (unknown email, wrong password, inactive staff,
@@ -179,6 +198,7 @@ paths:
   /api/v1/auth/logout:
     post:
       operationId: logout
+      x-permission: public
       summary: Sign out
       description: |
         Deletes the session and clears the cookie. Works without a session;
@@ -206,6 +226,7 @@ paths:
   /api/v1/auth/me:
     get:
       operationId: getMe
+      x-permission: any-staff
       summary: The signed-in staff member
       description: |
         Active branches only, ordered by code. The only response that carries
@@ -238,6 +259,7 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed'
     patch:
       operationId: updateMe
+      x-permission: any-staff
       summary: Update the signed-in staff member's profile
       description: |
         `name` is 1 to 100 characters after trimming, without control
@@ -283,6 +305,7 @@ paths:
   /api/v1/auth/permissions:
     get:
       operationId: getPermissions
+      x-permission: any-staff
       summary: Role and permissions in a branch
       description: |
         The branch comes from the `X-Branch-Id` header. A missing or malformed
@@ -321,6 +344,7 @@ paths:
   /api/v1/auth/password:
     post:
       operationId: changePassword
+      x-permission: any-staff
       summary: Change the signed-in staff member's password
       description: |
         A wrong current password is 422 on `current_password` and counts as a
@@ -369,6 +393,7 @@ paths:
   /api/v1/auth/password/forgot:
     post:
       operationId: forgotPassword
+      x-permission: public
       summary: Ask for a password reset link
       description: |
         Always 204, whether or not the account exists: the request is queued and
@@ -408,6 +433,7 @@ paths:
   /api/v1/auth/password/reset:
     post:
       operationId: resetPassword
+      x-permission: public
       summary: Set a new password with a reset token
       description: |
         An unknown, used or expired token is 422 on `token` (one message for
@@ -451,6 +477,7 @@ paths:
   /api/v1/suppliers:
     get:
       operationId: listSuppliers
+      x-permission: suppliers:list
       summary: List suppliers
       description: |
         Page mode (`page`, `per_page`, `sort`, `filters`) answers `{data, total}`;
@@ -459,8 +486,7 @@ paths:
         parameter. Sortable: `name`, `email`, `created_at`, `updated_at`.
         Filterable (text operators, and the numeric ones for the times):
         `name`, `phone`, `email`, `created_at`, `updated_at`. Cursor mode is not
-        offered. Any signed-in staff member may call it for now; roles come with
-        the permissions work.
+        offered. Needs `suppliers:list`.
       tags: [Suppliers]
       security:
         - sessionCookie: []
@@ -484,6 +510,8 @@ paths:
                   - $ref: '#/components/schemas/SupplierMany'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
         '422':
@@ -492,6 +520,7 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
     post:
       operationId: createSupplier
+      x-permission: suppliers:create
       summary: Create a supplier
       description: |
         `name` is required, 1 to 200 characters after trimming. `phone` is
@@ -543,6 +572,7 @@ paths:
       - $ref: '#/components/parameters/SupplierId'
     get:
       operationId: getSupplier
+      x-permission: suppliers:show
       summary: Get one supplier
       description: A malformed id is a 404 too, since no such record can exist.
       tags: [Suppliers]
@@ -560,6 +590,8 @@ paths:
                 $ref: '#/components/schemas/SupplierResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '405':
@@ -568,6 +600,7 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
     patch:
       operationId: updateSupplier
+      x-permission: suppliers:edit
       summary: Update a supplier
       description: |
         A partial update: a field that is absent is unchanged, `null` for
@@ -619,6 +652,7 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
     delete:
       operationId: deleteSupplier
+      x-permission: suppliers:delete
       summary: Delete a supplier
       description: |
         Takes no `version`. A supplier that a purchase order refers to is 409
@@ -653,6 +687,7 @@ paths:
   /api/v1/categories:
     get:
       operationId: listCategories
+      x-permission: categories:list
       summary: List categories (flat)
       description: |
         A flat list for selects and lookups; `GET /api/v1/categories/tree` is the
@@ -662,8 +697,7 @@ paths:
         other list parameter. Sortable: `name`, `position`, `created_at`,
         `updated_at`. Filterable: those and `parent.id` (`eq`, `ne`, `in`,
         `nin`, `null` for the roots, `nnull` for the rest). Cursor mode is not
-        offered. Any signed-in staff member may call it for now; roles come with
-        the permissions work.
+        offered. Needs `categories:list`.
       tags: [Categories]
       security:
         - sessionCookie: []
@@ -687,6 +721,8 @@ paths:
                   - $ref: '#/components/schemas/CategoryMany'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
         '422':
@@ -695,6 +731,7 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
     post:
       operationId: createCategory
+      x-permission: categories:create
       summary: Create a category
       description: |
         The category becomes the last child of `parent_id`, or the last root
@@ -743,6 +780,7 @@ paths:
   /api/v1/categories/tree:
     get:
       operationId: getCategoryTree
+      x-permission: categories:list
       summary: The whole category tree
       description: |
         Every category, nested: `{data: [node, ...]}` with the roots ordered by
@@ -765,6 +803,8 @@ paths:
                 $ref: '#/components/schemas/CategoryTree'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
         '503':
@@ -774,6 +814,7 @@ paths:
       - $ref: '#/components/parameters/CategoryId'
     get:
       operationId: getCategory
+      x-permission: categories:show
       summary: Get one category
       description: A malformed id is a 404 too, since no such record can exist.
       tags: [Categories]
@@ -791,6 +832,8 @@ paths:
                 $ref: '#/components/schemas/CategoryResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '405':
@@ -799,6 +842,7 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
     patch:
       operationId: renameCategory
+      x-permission: categories:edit
       summary: Rename a category
       description: |
         Changes the name only; `parent_id` or `position` in the body is a 400
@@ -849,6 +893,7 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
     delete:
       operationId: deleteCategory
+      x-permission: categories:delete
       summary: Delete a category
       description: |
         Takes no `version`. A category that has subcategories or products is
@@ -886,6 +931,7 @@ paths:
       - $ref: '#/components/parameters/CategoryId'
     post:
       operationId: moveCategory
+      x-permission: categories:edit
       summary: Move or reorder a category
       description: |
         Puts the category under `parent_id` (`null` is the top level) at index
@@ -944,6 +990,7 @@ paths:
   /api/v1/products:
     get:
       operationId: listProducts
+      x-permission: products:list
       summary: List products
       description: |
         Page mode (`page`, `per_page`, `sort`, `filters`) answers `{data, total}`;
@@ -954,9 +1001,9 @@ paths:
         `created_at`, `updated_at`. Filterable: those and `category.id`
         (`eq`, `ne`, `in`, `nin`); `status` takes `eq`, `ne`, `in`, `nin`;
         `price` and `cost_price` take the numeric operators on satang.
-        Cursor mode is not offered. Any signed-in staff member may call it for
-        now, and `cost_price` is returned to and filterable by every one of
-        them; roles and field-level permissions come later.
+        Cursor mode is not offered. Needs `products:list`. `cost_price` is
+        still returned to and filterable by every caller; the field-level rule
+        (`products:view_cost`) comes later.
       tags: [Products]
       security:
         - sessionCookie: []
@@ -980,6 +1027,8 @@ paths:
                   - $ref: '#/components/schemas/ProductMany'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
         '422':
@@ -988,6 +1037,7 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
     post:
       operationId: createProduct
+      x-permission: products:create
       summary: Create a product with its variants
       description: |
         One transaction writes the product and every variant. `sku` (here and
@@ -1044,6 +1094,7 @@ paths:
   /api/v1/products/bulk:
     post:
       operationId: createProducts
+      x-permission: products:create
       summary: Create several products with their variants
       description: |
         `createMany` of the data provider, for products only. `items` holds 1
@@ -1101,6 +1152,7 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
     patch:
       operationId: updateProducts
+      x-permission: products:edit
       summary: Change the status or the price of several products
       description: |
         `updateMany` of the data provider, for products only. `variables` holds
@@ -1164,6 +1216,7 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
     delete:
       operationId: deleteProducts
+      x-permission: products:delete
       summary: Delete several draft products
       description: |
         `deleteMany` of the data provider, for products only. Every product
@@ -1220,6 +1273,7 @@ paths:
       - $ref: '#/components/parameters/ProductId'
     get:
       operationId: getProduct
+      x-permission: products:show
       summary: Get one product with its variants
       description: |
         The variants are ordered by SKU. A malformed id is a 404 too, since no
@@ -1239,6 +1293,8 @@ paths:
                 $ref: '#/components/schemas/ProductResponse'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '405':
@@ -1247,6 +1303,7 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
     patch:
       operationId: updateProduct
+      x-permission: products:edit
       summary: Update a product and, optionally, its variants
       description: |
         A partial update: a field that is absent is unchanged, and none of
@@ -1309,6 +1366,7 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
     delete:
       operationId: deleteProduct
+      x-permission: products:delete
       summary: Delete a draft product
       description: |
         Takes no `version`. Only a product whose status is `draft` can be
@@ -1345,6 +1403,7 @@ paths:
   /api/v1/uploads:
     post:
       operationId: createUpload
+      x-permission: uploads:create
       summary: Upload an image
       description: |
         A `multipart/form-data` request whose first part named `file` is the
@@ -1358,8 +1417,7 @@ paths:
         read to the end. Every refusal is a 422 on `file`: `is required` (no
         `file` part, an empty file, or a body that is not a multipart message),
         `is too large`, or `must be a JPEG, PNG or WebP image`. Further `file`
-        parts are ignored. Any signed-in staff member may upload for now;
-        roles come later. Nothing deletes an upload, and one that no product
+        parts are ignored. Needs `uploads:create`. Nothing deletes an upload, and one that no product
         refers to stays. The whole request has 2 minutes to arrive, longer than
         the server's usual limit; a body still unfinished then is a 408
         `request timeout`.
@@ -1401,13 +1459,15 @@ paths:
       - $ref: '#/components/parameters/UploadId'
     get:
       operationId: getUploadContent
+      x-permission:
+        - products:list
+        - products:show
       summary: Read an uploaded image
       description: |
         The bytes of the image, found by the upload's id alone: no route takes
         a path or a file name. A malformed id is a 404 too, and so is a row
         whose file is gone. Range and conditional requests are answered as
-        usual for a file (206, 304, 416). Any signed-in staff member may read
-        any upload for now.
+        usual for a file (206, 304, 416). Needs `products:list` or `products:show`.
       tags: [Uploads]
       security:
         - sessionCookie: []
@@ -1460,6 +1520,8 @@ paths:
                 format: binary
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '405':
@@ -1469,6 +1531,7 @@ paths:
   /api/v1/stock-levels:
     get:
       operationId: listStockLevels
+      x-permission: stock:list
       summary: List stock levels of the active branch
       description: |
         Tenant-scoped: only the levels of the branch in `X-Branch-Id` are
@@ -1479,8 +1542,7 @@ paths:
         exactly those levels of the branch, ordered by id; an id of another
         branch is left out. Sortable and filterable: `variant.sku`,
         `variant.name`, `product.name`, `on_hand`, `reserved`, `updated_at`.
-        Any signed-in staff member of the branch may call it for now; roles
-        come with the permissions work.
+        Needs `stock:list` in the role the staff member holds in that branch.
       tags: [Stock levels]
       security:
         - sessionCookie: []
@@ -1522,6 +1584,7 @@ paths:
       - $ref: '#/components/parameters/StockLevelId'
     get:
       operationId: getStockLevel
+      x-permission: stock:show
       summary: Get one stock level of the active branch
       description: |
         A level of another branch is a 404, never a 403. A malformed id is a
@@ -1551,6 +1614,337 @@ paths:
           $ref: '#/components/responses/NotFound'
         '405':
           $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/permissions:
+    get:
+      operationId: listPermissions
+      x-permission: roles:list
+      summary: The permission catalogue
+      description: |
+        Every permission a role can hold, grouped by resource, in display order.
+        A permission is `<resource>:<action>`.
+      tags: [Roles]
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The catalogue.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PermissionCatalogue'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/roles:
+    get:
+      operationId: listRoles
+      x-permission: roles:list
+      summary: List roles
+      description: |
+        Page mode (`page`, `per_page`, `sort`, `filters`) answers `{data,
+        total}`; the default order is `name`. `ids` (many mode) answers `{data}`
+        with exactly those roles, ordered by id, and takes no other list
+        parameter. Sortable and filterable: `name`, `updated_at`. Cursor mode is
+        not offered.
+      tags: [Roles]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Filters'
+        - $ref: '#/components/parameters/Ids'
+      responses:
+        '200':
+          description: A page of roles with the total, or the roles asked for by `ids`.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/RoleList'
+                  - $ref: '#/components/schemas/RoleMany'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    post:
+      operationId: createRole
+      x-permission: roles:create
+      summary: Create a role
+      description: |
+        `name` is required, 1 to 60 characters after trimming, without control
+        characters, and unique (422 `already exists` on `name`). `permissions`
+        is a list of catalogue strings, stored sorted and without duplicates;
+        one that is not in the catalogue is 422 `contains an unknown
+        permission`, and one the caller does not hold themselves (in any active
+        branch) is 422 `contains a permission you do not hold`.
+      tags: [Roles]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleCreate'
+      responses:
+        '201':
+          description: The role as stored.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/roles/{id}:
+    parameters:
+      - $ref: '#/components/parameters/RoleId'
+    get:
+      operationId: getRole
+      x-permission: roles:show
+      summary: Get one role
+      description: A malformed id is a 404 too, since no such record can exist.
+      tags: [Roles]
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The role.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    patch:
+      operationId: updateRole
+      x-permission: roles:edit
+      summary: Update a role
+      description: |
+        A partial update: a field that is absent is unchanged. `version` is
+        required and must be the one the client read; a stale one is 409
+        `record was changed by someone else` and nothing is changed.
+        `permissions` is the whole new list. Removing a permission needs only
+        `roles:edit`; adding one the caller does not hold is 422 `contains a
+        permission you do not hold` on `permissions`, and nothing is changed.
+        A change that would leave no active staff member holding both
+        `roles:edit` and `staff:edit` is 422 `would leave nobody able to manage
+        roles and staff` on `permissions`. The same rules as `createRole` apply
+        to each field.
+      tags: [Roles]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleUpdate'
+      responses:
+        '200':
+          description: The role after the update.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    delete:
+      operationId: deleteRole
+      x-permission: roles:delete
+      summary: Delete a role
+      description: |
+        Takes no `version`. A role that any staff member holds is 409 `role is
+        assigned to staff` and stays.
+      tags: [Roles]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: The deleted role.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/staff/{staffId}/branches/{branchId}:
+    parameters:
+      - $ref: '#/components/parameters/StaffId'
+      - $ref: '#/components/parameters/PathBranchId'
+    put:
+      operationId: assignRole
+      x-permission: staff:edit
+      summary: Give a staff member a role in a branch
+      description: |
+        Creates the assignment or replaces the role the staff member holds in
+        the branch. Needs `staff:edit` in the role the caller holds in the
+        branch of the path (not the `X-Branch-Id` header); a branch that is
+        unknown, inactive or not the caller's is the same 403 `forbidden`. An
+        unknown staff member is 404. Refused with 422 on `role_id`: `does not
+        exist`; `grants a permission you do not hold` (the role holds a
+        permission the caller lacks in that branch); `you cannot change your
+        own role`; `would leave nobody able to manage roles and staff`.
+      tags: [Roles]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignmentRequest'
+      responses:
+        '200':
+          description: The assignment as stored.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    delete:
+      operationId: unassignRole
+      x-permission: staff:edit
+      summary: Remove a staff member from a branch
+      description: |
+        Removes the assignment. The same permission rule as `assignRole`. No
+        assignment is 404. Refused with 422 on `role_id`: `you cannot change
+        your own role`; `would leave nobody able to manage roles and staff`.
+      tags: [Roles]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: The removed assignment.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentRemoved'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '422':
+          $ref: '#/components/responses/Validation'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 components:
@@ -1690,6 +2084,30 @@ components:
       schema:
         type: string
         format: uuid
+    RoleId:
+      name: id
+      in: path
+      required: true
+      description: The role's id (uuid, the 36-character form).
+      schema:
+        type: string
+        format: uuid
+    StaffId:
+      name: staffId
+      in: path
+      required: true
+      description: The staff member's id (uuid, the 36-character form).
+      schema:
+        type: string
+        format: uuid
+    PathBranchId:
+      name: branchId
+      in: path
+      required: true
+      description: The branch's id (uuid, the 36-character form).
+      schema:
+        type: string
+        format: uuid
     CategoryId:
       name: id
       in: path
@@ -1767,7 +2185,8 @@ components:
     Forbidden:
       description: |
         Authenticated but not allowed: an invalid CSRF token, a cross-origin
-        unsafe request, or a branch the staff member does not belong to.
+        unsafe request, or a missing permission (`forbidden`, the same answer
+        whichever permission is missing).
       headers:
         X-Request-Id:
           $ref: '#/components/headers/RequestId'
@@ -1790,7 +2209,9 @@ components:
       description: |
         The staff member cannot use the branch in `X-Branch-Id`: it does not
         exist, is inactive, or is not assigned to them. The answer is the same
-        for the three, so it does not reveal which branches exist.
+        for the three, so it does not reveal which branches exist. A staff member
+        whose role in the branch lacks the route's permission gets 403
+        `forbidden` instead.
       headers:
         X-Request-Id:
           $ref: '#/components/headers/RequestId'
@@ -2043,7 +2464,7 @@ components:
     Permissions:
       type: object
       additionalProperties: false
-      required: [branch_id, role, permissions]
+      required: [branch_id, role, permissions, global_permissions]
       properties:
         branch_id:
           type: string
@@ -2052,7 +2473,15 @@ components:
           type: string
         permissions:
           type: array
-          description: Strings `resource:action`, sorted.
+          description: Strings `resource:action` the role grants in that branch, sorted.
+          items:
+            type: string
+        global_permissions:
+          type: array
+          description: |
+            Strings `resource:action` the staff member holds over global data
+            (products, categories, suppliers, uploads, roles): the union over
+            every assignment to an active branch, sorted.
           items:
             type: string
     LoginRequest:
@@ -2207,6 +2636,175 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Supplier'
+    Role:
+      type: object
+      additionalProperties: false
+      required: [id, name, permissions, staff_count, version, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        permissions:
+          type: array
+          description: Strings `resource:action` from the catalogue, sorted, without duplicates.
+          items:
+            type: string
+        staff_count:
+          type: integer
+          minimum: 0
+          description: How many staff members hold the role in at least one branch.
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    RoleResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Role'
+    RoleList:
+      description: Page mode.
+      type: object
+      additionalProperties: false
+      required: [data, total]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Role'
+        total:
+          type: integer
+          minimum: 0
+    RoleMany:
+      description: Many mode (`ids`).
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Role'
+    RoleCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        permissions:
+          type: array
+          description: Absent or empty means none.
+          items:
+            type: string
+    RoleUpdate:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 60
+        permissions:
+          type: array
+          description: The whole new list; absent leaves the role's permissions alone.
+          items:
+            type: string
+    PermissionResource:
+      type: object
+      additionalProperties: false
+      required: [resource, actions]
+      properties:
+        resource:
+          type: string
+          description: The part of a permission before the colon.
+        actions:
+          type: array
+          description: The part after the colon, in display order.
+          items:
+            type: string
+    PermissionCatalogue:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/PermissionResource'
+    AssignmentRequest:
+      type: object
+      additionalProperties: false
+      required: [role_id]
+      properties:
+        role_id:
+          type: string
+          format: uuid
+    Assignment:
+      type: object
+      additionalProperties: false
+      required: [staff_id, branch_id, role, version]
+      properties:
+        staff_id:
+          type: string
+          format: uuid
+        branch_id:
+          type: string
+          format: uuid
+        role:
+          type: object
+          additionalProperties: false
+          required: [id, name]
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+    AssignmentResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Assignment'
+    AssignmentRemoved:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [staff_id, branch_id]
+          properties:
+            staff_id:
+              type: string
+              format: uuid
+            branch_id:
+              type: string
+              format: uuid
     StockLevelRef:
       type: object
       additionalProperties: false
@@ -2528,7 +3126,7 @@ components:
           type: integer
           format: int64
           minimum: 0
-          description: Satang. Returned to every signed-in staff member until field-level permissions arrive.
+          description: Satang. Returned to every caller until the field-level rule (`products:view_cost`) arrives.
         category:
           $ref: '#/components/schemas/ProductCategory'
         image:
@@ -2595,7 +3193,7 @@ components:
           type: integer
           format: int64
           minimum: 0
-          description: Satang. Returned to every signed-in staff member until field-level permissions arrive.
+          description: Satang. Returned to every caller until the field-level rule (`products:view_cost`) arrives.
         category:
           $ref: '#/components/schemas/ProductCategory'
         image:

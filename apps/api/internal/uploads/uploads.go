@@ -138,16 +138,14 @@ func (h *Handler) sweepTemp() {
 // tests, which cannot wait the 2 minutes of the default.
 func (h *Handler) SetReadTimeout(d time.Duration) { h.readTimeout = d }
 
-// Register adds the routes to r, each behind authenticated (in cmd/api,
-// (*auth.Handler).Authenticated).
-func (h *Handler) Register(r *httpx.Router, authenticated func(http.Handler) http.Handler) {
-	route := func(method, path string, fn httpx.HandlerFunc) {
-		r.Handle(method, path, authenticated(httpx.Handle(h.log, fn)))
+// Register adds the routes to r, which must come from httpx.Router.WithGuard:
+// each route names the permission it needs.
+func (h *Handler) Register(r *httpx.Router) {
+	route := func(method, path string, access httpx.Access, fn httpx.HandlerFunc) {
+		r.Handle(method, path, access, httpx.Handle(h.log, fn))
 	}
-	// TODO(#21, #22): any signed-in staff member may upload and read any
-	// upload until roles arrive.
-	route(http.MethodPost, basePath, h.create)
-	route(http.MethodGet, basePath+"/{id}/content", h.content)
+	route(http.MethodPost, basePath, httpx.Require("uploads:create"), h.create)
+	route(http.MethodGet, basePath+"/{id}/content", httpx.Require("products:list", "products:show"), h.content)
 }
 
 type uploadData struct {

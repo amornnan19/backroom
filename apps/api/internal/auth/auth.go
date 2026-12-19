@@ -144,14 +144,15 @@ func (h *Handler) Routes(mux *http.ServeMux) { h.Register(httpx.NewRouter(mux)) 
 // they carry session state.
 func (h *Handler) Register(r *httpx.Router) {
 	r = r.WithHeader("Cache-Control", "no-store")
-	r.Handle(http.MethodPost, basePath+"/login", h.handle(h.login))
-	r.Handle(http.MethodPost, basePath+"/logout", h.handle(h.logout))
-	r.Handle(http.MethodGet, basePath+"/me", h.authed(h.me))
-	r.Handle(http.MethodPatch, basePath+"/me", h.authed(h.updateMe))
-	r.Handle(http.MethodGet, basePath+"/permissions", h.authed(h.permissions))
-	r.Handle(http.MethodPost, basePath+"/password", h.authed(h.changePassword))
-	r.Handle(http.MethodPost, basePath+"/password/forgot", h.handle(h.forgotPassword))
-	r.Handle(http.MethodPost, basePath+"/password/reset", h.handle(h.resetPassword))
+	signedIn := httpx.AnyStaff("every signed-in staff member may use the /auth endpoints")
+	r.Handle(http.MethodPost, basePath+"/login", httpx.Public("signs a member in"), h.handle(h.login))
+	r.Handle(http.MethodPost, basePath+"/logout", httpx.Public("ends whatever session the cookie holds"), h.handle(h.logout))
+	r.Handle(http.MethodGet, basePath+"/me", signedIn, h.authed(h.me))
+	r.Handle(http.MethodPatch, basePath+"/me", signedIn, h.authed(h.updateMe))
+	r.Handle(http.MethodGet, basePath+"/permissions", signedIn, h.authed(h.permissions))
+	r.Handle(http.MethodPost, basePath+"/password", signedIn, h.authed(h.changePassword))
+	r.Handle(http.MethodPost, basePath+"/password/forgot", httpx.Public("the member is not signed in"), h.handle(h.forgotPassword))
+	r.Handle(http.MethodPost, basePath+"/password/reset", httpx.Public("the reset token is the credential"), h.handle(h.resetPassword))
 }
 
 // handle is httpx.Handle with one addition: a password computation that found

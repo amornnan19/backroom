@@ -23,12 +23,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/amornnan19/backroom/apps/api/internal/access"
 	"github.com/amornnan19/backroom/apps/api/internal/auth"
 	"github.com/amornnan19/backroom/apps/api/internal/config"
 	"github.com/amornnan19/backroom/apps/api/internal/httpserver"
 	"github.com/amornnan19/backroom/apps/api/internal/httpx"
 	"github.com/amornnan19/backroom/apps/api/internal/mailer"
 	"github.com/amornnan19/backroom/apps/api/internal/seed"
+	"github.com/amornnan19/backroom/apps/api/internal/tenant"
 	"github.com/amornnan19/backroom/apps/api/internal/testdb"
 	"github.com/amornnan19/backroom/apps/api/internal/uploads"
 )
@@ -103,7 +105,7 @@ func newEnvWith(t *testing.T, readPool func(*pgxpool.Pool) *pgxpool.Pool, server
 	}
 	srv, _ := httpserver.Build(config.Config{}, log, pool, func(r *httpx.Router) {
 		authn.Register(r)
-		h.Register(r, authn.Authenticated)
+		h.Register(r.WithGuard(access.New(pool, log, authn, tenant.New(pool, log))))
 	})
 	e.srv = httptest.NewUnstartedServer(srv.Handler)
 	if serverRead > 0 {

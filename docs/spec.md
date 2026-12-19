@@ -77,7 +77,7 @@ and `purchase_orders` also carry a human-readable number (below).
 |---|---|---|
 | `branches` | name, code (unique), is_active | The tenant |
 | `staff` | email (unique), name, password_hash, is_active, locale | Admin users |
-| `roles` | name, permissions (list of `resource:action`) | |
+| `roles` | name (unique, ignoring case), permissions (list of `resource:action`) | |
 | `staff_branches` | staff_id, branch_id, role_id | Role is per branch |
 | `categories` | name, parent_id (nullable), position | Tree, max depth 4 (a root is depth 1). `position` is the 0-based index among siblings, kept contiguous by the API |
 | `products` | sku (unique), name, category_id, status (draft, active, archived), price, cost_price, image_upload_id | Global across branches |
@@ -245,8 +245,12 @@ issue; until then `MAILER=none` (default) logs that mail is not configured and
   `purchase_orders`, `orders`) are always filtered by it. A record of another
   branch returns 404, not 403. `GET /stock-levels` and `GET /stock-levels/{id}`
   (read-only) are the first of them; movements and adjustments follow.
-- Global resources (`products`, `categories`, `suppliers`, `customers`) ignore
-  the header for reads; writes need a role with the matching permission.
+- Global resources (`products`, `categories`, `suppliers`, `customers`,
+  `uploads`, `roles`) ignore the header, for reads and writes. A permission on
+  one is held when any of the staff member's assignments to an active branch
+  grants it, so the branch on screen never changes what they may do to data
+  that is the same in every branch. A tenant-scoped route needs the permission
+  in the role held in the branch of the header.
 
 ### 5.7 Custom endpoints
 
@@ -294,7 +298,15 @@ audit trail can be forged or skipped.
 Permissions are strings `resource:action`, with actions `list show create edit
 delete` plus named ones (`orders:refund`, `products:view_cost`,
 `stock:adjust`). `accessControlProvider.can` answers from the cached result
-of `GET /auth/permissions`. Field-level rules are applied by the API too:
+of `GET /auth/permissions`, which also returns `global_permissions` (the
+any-branch union, for global resources). The catalogue of every permission is
+`GET /permissions`. Every API route checks its permission on the server, on
+every request (403 `forbidden`). A role cannot gain a permission its editor
+does not hold, and no change may leave nobody with both `roles:edit` and
+`staff:edit`. Roles are managed with `GET/POST /roles`, `GET/PATCH/DELETE
+/roles/{id}` and assigned per branch with `PUT/DELETE
+/staff/{staffId}/branches/{branchId}` (`staff:edit` in that branch).
+Field-level rules are applied by the API too:
 without `products:view_cost`, `cost_price` is absent from every response and
 rejected on write.
 

@@ -142,6 +142,7 @@ func TestSuppliersResponsesMatchDocument(t *testing.T) {
 		}
 	}
 
+	forbidWithoutPermissions(t, x, srv, pool, suppliersBase)
 	x.requireExercised([]string{suppliersBase}, notExercisedSuppliers)
 }
 

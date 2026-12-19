@@ -83,21 +83,19 @@ func New(pool *pgxpool.Pool, log *slog.Logger) *Handler {
 	return &Handler{pool: pool, log: log, maxCategories: defaultMaxCategories}
 }
 
-// Register adds the routes to r, each behind authenticated (in cmd/api,
-// (*auth.Handler).Authenticated).
-func (h *Handler) Register(r *httpx.Router, authenticated func(http.Handler) http.Handler) {
-	route := func(method, path string, fn httpx.HandlerFunc) {
-		r.Handle(method, path, authenticated(httpx.Handle(h.log, fn)))
+// Register adds the routes to r, which must come from httpx.Router.WithGuard:
+// each route names the permission it needs.
+func (h *Handler) Register(r *httpx.Router) {
+	route := func(method, path string, access httpx.Access, fn httpx.HandlerFunc) {
+		r.Handle(method, path, access, httpx.Handle(h.log, fn))
 	}
-	// TODO(#21): any signed-in staff member may use these routes until roles
-	// and permissions arrive.
-	route(http.MethodGet, basePath, h.list)
-	route(http.MethodPost, basePath, h.create)
-	route(http.MethodGet, basePath+"/tree", h.tree)
-	route(http.MethodGet, basePath+"/{id}", h.get)
-	route(http.MethodPatch, basePath+"/{id}", h.rename)
-	route(http.MethodPost, basePath+"/{id}/move", h.move)
-	route(http.MethodDelete, basePath+"/{id}", h.delete)
+	route(http.MethodGet, basePath, httpx.Require("categories:list"), h.list)
+	route(http.MethodPost, basePath, httpx.Require("categories:create"), h.create)
+	route(http.MethodGet, basePath+"/tree", httpx.Require("categories:list"), h.tree)
+	route(http.MethodGet, basePath+"/{id}", httpx.Require("categories:show"), h.get)
+	route(http.MethodPatch, basePath+"/{id}", httpx.Require("categories:edit"), h.rename)
+	route(http.MethodPost, basePath+"/{id}/move", httpx.Require("categories:edit"), h.move)
+	route(http.MethodDelete, basePath+"/{id}", httpx.Require("categories:delete"), h.delete)
 }
 
 // category is the representation in the `data` of every response but the tree.

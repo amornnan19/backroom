@@ -127,24 +127,23 @@ func New(pool *pgxpool.Pool, log *slog.Logger) *Handler {
 // arrive. It is for tests.
 func (h *Handler) SetReadTimeout(d time.Duration) { h.readTimeout = d }
 
-// Register adds the routes to r, each behind authenticated (in cmd/api,
-// (*auth.Handler).Authenticated).
-func (h *Handler) Register(r *httpx.Router, authenticated func(http.Handler) http.Handler) {
-	route := func(method, path string, fn httpx.HandlerFunc) {
-		r.Handle(method, path, authenticated(httpx.Handle(h.log, fn)))
+// Register adds the routes to r, which must come from httpx.Router.WithGuard:
+// each route names the permission it needs.
+func (h *Handler) Register(r *httpx.Router) {
+	route := func(method, path string, access httpx.Access, fn httpx.HandlerFunc) {
+		r.Handle(method, path, access, httpx.Handle(h.log, fn))
 	}
-	// TODO(#21, #22): any signed-in staff member may use these routes, and
-	// cost_price is returned to and filterable by every one of them, until
-	// roles and field-level permissions arrive.
-	route(http.MethodGet, basePath, h.list)
-	route(http.MethodPost, basePath, h.create)
+	// TODO(#23): cost_price is returned to and filterable by every caller of
+	// these routes until the field-level rule (products:view_cost) arrives.
+	route(http.MethodGet, basePath, httpx.Require("products:list"), h.list)
+	route(http.MethodPost, basePath, httpx.Require("products:create"), h.create)
 	// The literal path wins over {id}, so `bulk` is never read as an id.
-	route(http.MethodPost, basePath+"/bulk", h.bulkCreate)
-	route(http.MethodPatch, basePath+"/bulk", h.bulkUpdate)
-	route(http.MethodDelete, basePath+"/bulk", h.bulkDelete)
-	route(http.MethodGet, basePath+"/{id}", h.get)
-	route(http.MethodPatch, basePath+"/{id}", h.update)
-	route(http.MethodDelete, basePath+"/{id}", h.delete)
+	route(http.MethodPost, basePath+"/bulk", httpx.Require("products:create"), h.bulkCreate)
+	route(http.MethodPatch, basePath+"/bulk", httpx.Require("products:edit"), h.bulkUpdate)
+	route(http.MethodDelete, basePath+"/bulk", httpx.Require("products:delete"), h.bulkDelete)
+	route(http.MethodGet, basePath+"/{id}", httpx.Require("products:show"), h.get)
+	route(http.MethodPatch, basePath+"/{id}", httpx.Require("products:edit"), h.update)
+	route(http.MethodDelete, basePath+"/{id}", httpx.Require("products:delete"), h.delete)
 }
 
 type categoryRef struct {

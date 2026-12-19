@@ -105,6 +105,8 @@ func TestUploadsResponsesMatchDocument(t *testing.T) {
 	slow := call{method: "POST", path: uploadsBase, body: body, contentType: multipartType, session: session, header: hdr, want: 408, trickle: 700 * time.Millisecond}
 	x.at(slowUp.URL).do(slow)
 
+	forbidWithoutPermissions(t, x, srv, pool, uploadsBase)
+
 	// 503: both operations, while a table lock holds each statement past the
 	// pool's statement timeout.
 	short := slowPool(t, pool)

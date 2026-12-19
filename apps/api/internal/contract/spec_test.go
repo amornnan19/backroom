@@ -20,6 +20,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/amornnan19/backroom/apps/api/internal/access"
 	"github.com/amornnan19/backroom/apps/api/internal/auth"
 	"github.com/amornnan19/backroom/apps/api/internal/categories"
 	"github.com/amornnan19/backroom/apps/api/internal/config"
@@ -27,6 +28,7 @@ import (
 	"github.com/amornnan19/backroom/apps/api/internal/httpx"
 	"github.com/amornnan19/backroom/apps/api/internal/mailer"
 	"github.com/amornnan19/backroom/apps/api/internal/products"
+	"github.com/amornnan19/backroom/apps/api/internal/roles"
 	"github.com/amornnan19/backroom/apps/api/internal/stock"
 	"github.com/amornnan19/backroom/apps/api/internal/suppliers"
 	"github.com/amornnan19/backroom/apps/api/internal/tenant"
@@ -109,6 +111,7 @@ func newServerWith(t *testing.T, pool *pgxpool.Pool, mail mailer.Mailer, readTim
 	prod := products.New(pool, log)
 	stk := stock.New(pool, log)
 	tn := tenant.New(pool, log)
+	rol := roles.New(pool, log)
 	up, err := uploads.New(pool, log, filepath.Join(t.TempDir(), "uploads"))
 	if err != nil {
 		t.Fatalf("uploads: %v", err)
@@ -119,11 +122,13 @@ func newServerWith(t *testing.T, pool *pgxpool.Pool, mail mailer.Mailer, readTim
 	}
 	srv, routes := httpserver.Build(config.Config{}, log, pool, func(r *httpx.Router) {
 		h.Register(r)
-		sup.Register(r, h.Authenticated)
-		cat.Register(r, h.Authenticated)
-		prod.Register(r, h.Authenticated)
-		up.Register(r, h.Authenticated)
-		stk.Register(r.WithTenant(tn.Chain(h.Authenticated)))
+		r = r.WithGuard(access.New(pool, log, h, tn))
+		sup.Register(r)
+		cat.Register(r)
+		prod.Register(r)
+		up.Register(r)
+		stk.Register(r)
+		rol.Register(r)
 	})
 	ts := httptest.NewServer(srv.Handler)
 	t.Cleanup(ts.Close)

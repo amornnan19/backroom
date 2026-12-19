@@ -148,14 +148,14 @@ categories, suppliers, uploads) do not run the check and ignore the header,
 valid or not.
 
 - **Register a tenant route** with `httpx.Router.HandleTenant` on a router from
-  `WithTenant(tenants.Chain(authn.Authenticated))` (see `cmd/api`). The one
-  wrapper is session, then CSRF, then the branch check, so a tenant route
-  cannot be registered without it. `Router.Routes()` reports each route's
+  `WithGuard(access.New(...))` (see `cmd/api`). The one wrapper is session,
+  then CSRF, then the branch check, then the permission check, so a tenant
+  route cannot be registered without it. `Router.Routes()` reports each route's
   `Tenant` flag, and the contract test requires the `BranchId` parameter in
   `openapi.yaml` on exactly those routes and sends each of them no header (400)
   and a branch the caller cannot use (403).
 - **The scope.** The middleware puts a `tenant.Scope` in the context
-  (`tenant.FromContext`): `BranchID()` and `RoleID()`. Nothing else can build a
+  (`tenant.FromContext`): `BranchID()`, `RoleID()` and `Has(permission)`. Nothing else can build a
   non-zero `Scope`. The zero `Scope` fails closed: its `BranchID()` is
   `uuid.Nil`, which matches no row, and an insert refuses it.
 - **Rule 1, lists.** A `listquery.Resource` with a `BranchColumn` is listed
@@ -185,6 +185,51 @@ valid or not.
   revealed; the assignment is read on every request). 404: the record does not
   exist or belongs to another branch, never a 403. The access log line of a
   tenant route carries `branch_id`.
+
+## Permissions (`internal/perm`, `internal/access`, `internal/roles`)
+
+Every route names what it needs when it is registered; the check runs in one
+middleware the router builds, not in a handler. Order: session (401), CSRF
+(403), branch (tenant routes), permission (403 `forbidden`, the same for every
+permission), then the handler's own validation. Permissions are read on every
+request and cached nowhere, so a changed role takes effect on the next one.
+
+- **Declare a route.** `r.Handle(method, path, access, handler)` and
+  `r.HandleTenant(...)` take an `httpx.Access`: `Require("products:list")` (any
+  of several if given several), `InPathBranch("staff:edit")` (the permission in
+  the branch of the `{branchId}` path segment), or, for a route with no
+  permission, `Public("why")` / `AnyStaff("why")`. A zero `Access`, a `Require`
+  on a router without `WithGuard`, or a `HandleTenant` with anything but
+  `Require` panics at start-up. `openapi.yaml` carries the same declaration as
+  `x-permission` on every operation (a string, a list for "any of", `public` or
+  `any-staff`) and a `403`; the contract tests compare both ways and send every
+  route that declares a permission to a staff member whose role grants nothing,
+  expecting 403.
+- **Which role counts.** A tenant route: the role in the branch of
+  `X-Branch-Id` (`tenant.Scope`, read by the same query as the branch check). A
+  global resource (products, categories, suppliers, uploads, roles): the
+  caller holds a permission when any assignment to an **active** branch grants
+  it; the header is ignored.
+- **The catalogue** is `internal/perm`: every `resource:action` a role can
+  hold, in display order (`GET /permissions`, needs `roles:list`). A role may
+  hold only these strings; the seed's roles are checked against it.
+- **No escalation.** A request that adds a permission to a role (all of them on
+  create) must add only ones the caller holds themselves, read in the same
+  transaction; otherwise 422 on `permissions`. Removing needs only `roles:edit`.
+  Assigning a role (`PUT /staff/{staffId}/branches/{branchId}`) needs every
+  permission of the role in the caller's own role in that branch. Nobody
+  changes or removes their own assignment.
+- **Nobody locked out.** A role update or an assignment change that would leave
+  no active staff member (active branch) holding both `roles:edit` and
+  `staff:edit` is refused with 422. Every such write takes the advisory lock
+  `roles.lockKey` first (the lock order is: that lock, then row locks), and the
+  check runs after the write in the same transaction. Nothing else uses that
+  key.
+- **A known consequence of the any-branch rule.** Roles are global, so "the
+  caller holds it" for a role edit means any active branch. Someone with
+  `roles:edit` who holds a branch-scoped permission in one branch can add it to
+  a role they hold in another branch. Assigning a role is stricter: it checks
+  the caller's role in that branch.
 
 ## Health endpoints
 

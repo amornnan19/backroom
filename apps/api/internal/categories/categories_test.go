@@ -18,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/amornnan19/backroom/apps/api/internal/access"
 	"github.com/amornnan19/backroom/apps/api/internal/auth"
 	"github.com/amornnan19/backroom/apps/api/internal/categories"
 	"github.com/amornnan19/backroom/apps/api/internal/config"
@@ -25,6 +26,7 @@ import (
 	"github.com/amornnan19/backroom/apps/api/internal/httpx"
 	"github.com/amornnan19/backroom/apps/api/internal/mailer"
 	"github.com/amornnan19/backroom/apps/api/internal/seed"
+	"github.com/amornnan19/backroom/apps/api/internal/tenant"
 	"github.com/amornnan19/backroom/apps/api/internal/testdb"
 )
 
@@ -118,7 +120,7 @@ func (e *env) serve(pool *pgxpool.Pool) *httptest.Server {
 	}
 	srv, _ := httpserver.Build(config.Config{}, log, pool, func(r *httpx.Router) {
 		authn.Register(r)
-		cat.Register(r, authn.Authenticated)
+		cat.Register(r.WithGuard(access.New(pool, log, authn, tenant.New(pool, log))))
 	})
 	ts := httptest.NewServer(srv.Handler)
 	e.t.Cleanup(ts.Close)
