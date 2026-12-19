@@ -30,6 +30,16 @@ var Tables = []string{
 	"orders", "order_items", "document_counters",
 }
 
+// Resources are the URL resources that are branch-scoped: the first path
+// segment after /api/v1/ of every route that must be registered with
+// HandleTenant. The isolation suite in internal/contract fails for a route
+// under one of them that is not tenant-registered, and for a tenant route
+// whose resource is not listed, so a branch resource cannot be served as a
+// global one. Add a name here with the first route of a new branch resource.
+var Resources = []string{
+	"stock-levels", "stock-movements", "stock-adjustments", "purchase-orders", "orders",
+}
+
 // Scope is the branch a request was checked for, with the staff member and
 // the role they hold in it. Only Handler.Scoped builds a non-zero Scope. The
 // zero Scope fails closed: its BranchID is uuid.Nil, which matches no row.
