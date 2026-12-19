@@ -3,7 +3,6 @@ import {
   useGetIdentity,
   useGetToPath,
   useLogout,
-  useMenu,
   useParsed,
 } from "@refinedev/core";
 import {
@@ -19,6 +18,7 @@ import {
 import { useState, type ComponentProps } from "react";
 import { Link, useNavigate } from "react-router";
 import type { Me } from "./api";
+import { useNavItems } from "./access";
 import { branchLabel, useShellBranch } from "./branch";
 import { caretPath, Icon, userPath } from "./icons";
 
@@ -138,10 +138,13 @@ export function Header() {
 // the resource's route as written (`/b/:branch/products`), while `useMenu`
 // fills the route's parameters in. They lead to the branch the page is in; on
 // a page outside any branch (the profile) to the default one.
+//
+// Only the items the user may list are drawn (the dashboard: show); until the
+// permissions are known there are none.
 export function Sider(props: ComponentProps<typeof ThemedSider>) {
   const { fallback } = useShellBranch();
   const meta = fallback ? { branch: fallback.code } : {};
-  const { menuItems } = useMenu({ meta });
+  const menuItems = useNavItems();
   return (
     <div className="backroom-sider">
       <ThemedSider

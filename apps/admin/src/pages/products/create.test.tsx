@@ -509,7 +509,9 @@ describe("new product", () => {
 
       submit();
 
-      expect(await screen.findByText("Forbidden.")).toBeInTheDocument();
+      expect(
+        await screen.findByText("You do not have permission to do this."),
+      ).toBeInTheDocument();
     });
 
     it("ends at the login page when the save answers 401", async () => {

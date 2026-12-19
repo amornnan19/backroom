@@ -1,7 +1,14 @@
 import { useIsAuthenticated, useParsed } from "@refinedev/core";
-import { Button, Result, Spin } from "antd";
-import { useEffect, type ReactNode } from "react";
+import { Alert, Button, Result, Spin } from "antd";
+import { useEffect, useState, type ReactNode } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
+import {
+  NoPermission,
+  PermissionsFailed,
+  PermissionsPending,
+  useAccess,
+  useNavItems,
+} from "./access";
 import { readTo } from "./providers/auth-provider";
 
 // Two guards on Refine's session check. Neither renders a spinner in place of
@@ -78,4 +85,95 @@ export function RequireGuest({ children }: { children: ReactNode }) {
     return <Navigate to={readTo(params?.to, search).path ?? "/"} replace />;
   }
   return children;
+}
+
+// A page of a branch that needs one permission. Nothing of the page renders
+// until the permissions are known; if they cannot be read the page area says
+// so with a Retry, and if they are read and do not grant it, the shared
+// refusal.
+//
+// `keep` is for a form page (`…/new`, `…/:id/edit`): once it has been allowed
+// for this path it stays on screen, whatever the permissions become, until
+// the user leaves the path, so what was typed is not thrown away. `keep` says
+// what the user can no longer do, to finish "You can no longer …". The tree
+// is the same in both states, or React would mount the page again.
+export function RequirePermission({
+  resource,
+  action,
+  keep,
+  children,
+}: {
+  resource: string;
+  action: string;
+  keep?: string;
+  children: ReactNode;
+}) {
+  const access = useAccess();
+  const { pathname } = useLocation();
+  const allowedNow = access.status === "ready" && access.can(resource, action);
+  // The path access was last granted for; forgotten once another path is
+  // shown that is not allowed, so coming back is a fresh decision.
+  const [grantedFor, setGrantedFor] = useState<string>();
+  if (allowedNow && grantedFor !== pathname) {
+    setGrantedFor(pathname);
+  } else if (
+    !allowedNow &&
+    grantedFor !== undefined &&
+    grantedFor !== pathname
+  ) {
+    setGrantedFor(undefined);
+  }
+
+  if (keep !== undefined && (allowedNow || grantedFor === pathname)) {
+    // Only a permissions answer that says no is "changed": while they are
+    // out of reach (the branch is gone) the branch gate has its own notice.
+    const notice =
+      !allowedNow && access.status === "ready" ? (
+        <Alert
+          type="warning"
+          showIcon
+          message="Your permissions changed."
+          description={`You can no longer ${keep}. What you entered is kept until you leave this page.`}
+          style={{ marginBottom: 16 }}
+        />
+      ) : null;
+    return (
+      <>
+        {notice}
+        {children}
+      </>
+    );
+  }
+  if (access.status === "loading") {
+    return <PermissionsPending />;
+  }
+  if (access.status === "failed") {
+    return (
+      <PermissionsFailed retry={access.retry} fetching={access.fetching} />
+    );
+  }
+  return allowedNow ? children : <NoPermission />;
+}
+
+// `/b/<code>`: the dashboard, or, for a user who may not see it, the first
+// page of the sider they may.
+export function Landing({ children }: { children: ReactNode }) {
+  const access = useAccess();
+  const first = useNavItems()[0];
+  if (access.status === "loading") {
+    return <PermissionsPending />;
+  }
+  if (access.status === "failed") {
+    return (
+      <PermissionsFailed retry={access.retry} fetching={access.fetching} />
+    );
+  }
+  if (access.can("dashboard", "show")) {
+    return children;
+  }
+  return first?.route ? (
+    <Navigate to={first.route} replace />
+  ) : (
+    <NoPermission />
+  );
 }

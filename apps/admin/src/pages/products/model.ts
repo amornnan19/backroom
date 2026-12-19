@@ -44,7 +44,9 @@ export type FormValues = {
   category_id: string | undefined;
   status: Status;
   price: string;
-  cost_price: string;
+  // `undefined` for a user without `products:view_cost`: the form has no such
+  // field, the key is never sent, and it is not a change.
+  cost_price: string | undefined;
   variants: VariantValues[];
 };
 
@@ -58,7 +60,7 @@ export function newVariant(): VariantValues {
   return { key: newKey(), sku: "", name: "", price_delta: "0.00" };
 }
 
-export function emptyValues(): FormValues {
+export function emptyValues(canCost = true): FormValues {
   return {
     image: undefined,
     name: "",
@@ -66,7 +68,7 @@ export function emptyValues(): FormValues {
     category_id: undefined,
     status: "draft",
     price: "",
-    cost_price: "0.00",
+    cost_price: canCost ? "0.00" : undefined,
     variants: [newVariant()],
   };
 }
@@ -79,7 +81,11 @@ export function toFormValues(product: Product): FormValues {
     category_id: product.category.id,
     status: product.status,
     price: formatAmount(product.price),
-    cost_price: formatAmount(product.cost_price),
+    // The API leaves the key out for a user who may not see it.
+    cost_price:
+      product.cost_price === undefined
+        ? undefined
+        : formatAmount(product.cost_price),
     variants: product.variants.map((variant) => ({
       key: variant.id,
       id: variant.id,
@@ -107,7 +113,8 @@ export type Wire = {
   category_id: string;
   status: Status;
   price: number;
-  cost_price: number;
+  // `undefined` when the form has no cost price: nothing is sent.
+  cost_price: number | undefined;
   variants: WireVariant[];
 };
 
@@ -148,7 +155,10 @@ function wireOf(values: FormValues): Wire {
     category_id: values.category_id ?? "",
     status: values.status,
     price: amountOf(values.price, false) ?? 0,
-    cost_price: amountOf(values.cost_price, false) ?? 0,
+    cost_price:
+      values.cost_price === undefined
+        ? undefined
+        : (amountOf(values.cost_price, false) ?? 0),
     variants,
   };
 }
@@ -225,7 +235,9 @@ export function validate(values: FormValues): Record<string, string> {
   }
   const price = priceError(values.price, messages.priceNegative);
   set("price", price);
-  set("cost_price", priceError(values.cost_price, messages.costNegative));
+  if (values.cost_price !== undefined) {
+    set("cost_price", priceError(values.cost_price, messages.costNegative));
+  }
   const priceSatang = price === undefined ? toSatang(values.price) : undefined;
 
   if (values.variants.length === 0) {
@@ -324,7 +336,7 @@ export function patchBody(
   if (now.price !== saved.price) {
     body.price = now.price;
   }
-  if (now.cost_price !== saved.cost_price) {
+  if (now.cost_price !== undefined && now.cost_price !== saved.cost_price) {
     body.cost_price = now.cost_price;
   }
   if (!sameVariants(now.variants, saved.variants)) {

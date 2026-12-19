@@ -10,7 +10,6 @@ import {
   Grid,
   Input,
   Pagination,
-  Result,
   Select,
   Space,
   Spin,
@@ -20,6 +19,7 @@ import {
 import dayjs from "dayjs";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
+import { NoPermission, useAccess } from "../../access";
 import type { Role } from "../../api";
 import {
   failureMessage,
@@ -97,6 +97,11 @@ export function RoleListPage() {
   const phone = screens.sm === false;
   const navigate = useNavigate();
   const branchPath = useBranchPath();
+  // What the user may do to a role: a control they may not use is absent.
+  const { can } = useAccess();
+  const canCreate = can("roles", "create");
+  const canEdit = can("roles", "edit");
+  const canDelete = can("roles", "delete");
   const permissionCount = useCatalogue().size;
   const create = () => navigate(branchPath("/roles/new"));
   const edit = (id: string) => navigate(branchPath(`/roles/${id}/edit`));
@@ -379,9 +384,7 @@ export function RoleListPage() {
   const showList = !(showFailure && rows.length === 0);
 
   if (forbidden) {
-    return (
-      <Result status="403" title="You do not have permission to see roles." />
-    );
+    return <NoPermission />;
   }
 
   return (
@@ -398,7 +401,7 @@ export function RoleListPage() {
         <Typography.Title level={2} style={{ margin: 0 }}>
           Roles
         </Typography.Title>
-        {emptyDatabase ? null : (
+        {emptyDatabase || !canCreate ? null : (
           <Button
             type="primary"
             icon={<Icon path={plusPath} />}
@@ -477,9 +480,11 @@ export function RoleListPage() {
       ) : null}
       {emptyDatabase ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No roles yet.">
-          <Button type="primary" onClick={create}>
-            New role
-          </Button>
+          {canCreate ? (
+            <Button type="primary" onClick={create}>
+              New role
+            </Button>
+          ) : null}
         </Empty>
       ) : !showList ? null : phone ? (
         <Spin spinning={tableQuery.isFetching}>
@@ -521,32 +526,36 @@ export function RoleListPage() {
                         undoOrWait(role)
                       ) : (
                         <>
-                          <Button
-                            className="backroom-touch"
-                            aria-label={`Edit ${role.name}`}
-                            icon={<Icon path={editPath} outline />}
-                            onClick={() => edit(role.id)}
-                          >
-                            Edit
-                          </Button>
-                          <Button
-                            danger
-                            disabled={role.staff_count > 0}
-                            className={`backroom-touch${role.staff_count > 0 ? " backroom-two-line" : ""}`}
-                            aria-label={`Delete ${role.name}`}
-                            icon={<Icon path={deletePath} outline />}
-                            onClick={() => remove(role)}
-                          >
-                            Delete
-                            {role.staff_count > 0 ? (
-                              <Typography.Text
-                                type="secondary"
-                                className="backroom-menu-reason"
-                              >
-                                Assigned to staff
-                              </Typography.Text>
-                            ) : null}
-                          </Button>
+                          {canEdit ? (
+                            <Button
+                              className="backroom-touch"
+                              aria-label={`Edit ${role.name}`}
+                              icon={<Icon path={editPath} outline />}
+                              onClick={() => edit(role.id)}
+                            >
+                              Edit
+                            </Button>
+                          ) : null}
+                          {canDelete ? (
+                            <Button
+                              danger
+                              disabled={role.staff_count > 0}
+                              className={`backroom-touch${role.staff_count > 0 ? " backroom-two-line" : ""}`}
+                              aria-label={`Delete ${role.name}`}
+                              icon={<Icon path={deletePath} outline />}
+                              onClick={() => remove(role)}
+                            >
+                              Delete
+                              {role.staff_count > 0 ? (
+                                <Typography.Text
+                                  type="secondary"
+                                  className="backroom-menu-reason"
+                                >
+                                  Assigned to staff
+                                </Typography.Text>
+                              ) : null}
+                            </Button>
+                          ) : null}
                         </>
                       )}
                     </div>
@@ -630,45 +639,49 @@ export function RoleListPage() {
                 </time>
               )}
             />
-            <Table.Column<Role>
-              title="Actions"
-              key="actions"
-              width={104}
-              className="backroom-actions"
-              render={(_, role) =>
-                pending[role.id] ? (
-                  undoOrWait(role)
-                ) : (
-                  <Space size={4}>
-                    <Button
-                      type="text"
-                      aria-label={`Edit ${role.name}`}
-                      title="Edit"
-                      icon={<Icon path={editPath} outline />}
-                      onClick={() => edit(role.id)}
-                    />
-                    {role.staff_count > 0 ? (
-                      // Text, not only a label: it is what a touch user reads.
-                      <Typography.Text
-                        type="secondary"
-                        className="backroom-delete-paused"
-                      >
-                        In use
-                      </Typography.Text>
-                    ) : (
-                      <Button
-                        type="text"
-                        danger
-                        aria-label={`Delete ${role.name}`}
-                        title="Delete"
-                        icon={<Icon path={deletePath} outline />}
-                        onClick={() => remove(role)}
-                      />
-                    )}
-                  </Space>
-                )
-              }
-            />
+            {canEdit || canDelete ? (
+              <Table.Column<Role>
+                title="Actions"
+                key="actions"
+                width={104}
+                className="backroom-actions"
+                render={(_, role) =>
+                  pending[role.id] ? (
+                    undoOrWait(role)
+                  ) : (
+                    <Space size={4}>
+                      {canEdit ? (
+                        <Button
+                          type="text"
+                          aria-label={`Edit ${role.name}`}
+                          title="Edit"
+                          icon={<Icon path={editPath} outline />}
+                          onClick={() => edit(role.id)}
+                        />
+                      ) : null}
+                      {!canDelete ? null : role.staff_count > 0 ? (
+                        // Text, not only a label: it is what a touch user reads.
+                        <Typography.Text
+                          type="secondary"
+                          className="backroom-delete-paused"
+                        >
+                          In use
+                        </Typography.Text>
+                      ) : (
+                        <Button
+                          type="text"
+                          danger
+                          aria-label={`Delete ${role.name}`}
+                          title="Delete"
+                          icon={<Icon path={deletePath} outline />}
+                          onClick={() => remove(role)}
+                        />
+                      )}
+                    </Space>
+                  )
+                }
+              />
+            ) : null}
           </Table>
         </div>
       )}

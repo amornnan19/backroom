@@ -64,9 +64,15 @@ export function fieldMessage(
 // wording of its own for: the API's message for a 403, one sentence for a
 // throttle, a busy server or no answer at all, and `fallback` for the rest. A
 // 401 never gets here: it ends the session (see the auth provider's `onError`).
+export const forbiddenText = "You do not have permission to do this.";
+
 export function failureMessage(error: RequestError, fallback: string): string {
   if (error.statusCode === 403) {
-    return sentence(error.message);
+    // The API's refusal for a missing permission is the bare word
+    // `forbidden`; say what it means.
+    return error.message === "forbidden"
+      ? forbiddenText
+      : sentence(error.message);
   }
   if (error.statusCode === 429) {
     return tooManyRequests(error.retryAfter);

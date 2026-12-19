@@ -18,6 +18,7 @@ import {
 } from "antd";
 import dayjs from "dayjs";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useAccess } from "../../access";
 import type { Supplier } from "../../api";
 import {
   failureMessage,
@@ -95,6 +96,11 @@ export function SupplierListPage() {
   const invalidate = useInvalidate();
   const screens = Grid.useBreakpoint();
   const phone = screens.sm === false;
+  // What the user may do to a supplier: a control they may not use is absent.
+  const { can } = useAccess();
+  const canCreate = can("suppliers", "create");
+  const canEdit = can("suppliers", "edit");
+  const canDelete = can("suppliers", "delete");
   const create = useSupplierDrawer("create");
   // The supplier being edited. `n` changes with every click, so the drawer is
   // mounted afresh even for the supplier that was just closed.
@@ -388,7 +394,7 @@ export function SupplierListPage() {
         <Typography.Title level={2} style={{ margin: 0 }}>
           Suppliers
         </Typography.Title>
-        {emptyDatabase ? null : (
+        {emptyDatabase || !canCreate ? null : (
           <Button
             type="primary"
             icon={<Icon path={plusPath} />}
@@ -460,9 +466,11 @@ export function SupplierListPage() {
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description="No suppliers yet."
         >
-          <Button type="primary" onClick={() => create.show()}>
-            New supplier
-          </Button>
+          {canCreate ? (
+            <Button type="primary" onClick={() => create.show()}>
+              New supplier
+            </Button>
+          ) : null}
         </Empty>
       ) : !showList ? null : phone ? (
         <Spin spinning={tableQuery.isFetching}>
@@ -505,23 +513,27 @@ export function SupplierListPage() {
                         undoOrWait(supplier)
                       ) : (
                         <>
-                          <Button
-                            className="backroom-touch"
-                            aria-label={`Edit ${supplier.name}`}
-                            icon={<Icon path={editPath} outline />}
-                            onClick={() => edit(supplier.id)}
-                          >
-                            Edit
-                          </Button>
-                          <Button
-                            danger
-                            className="backroom-touch"
-                            aria-label={`Delete ${supplier.name}`}
-                            icon={<Icon path={deletePath} outline />}
-                            onClick={() => remove(supplier)}
-                          >
-                            Delete
-                          </Button>
+                          {canEdit ? (
+                            <Button
+                              className="backroom-touch"
+                              aria-label={`Edit ${supplier.name}`}
+                              icon={<Icon path={editPath} outline />}
+                              onClick={() => edit(supplier.id)}
+                            >
+                              Edit
+                            </Button>
+                          ) : null}
+                          {canDelete ? (
+                            <Button
+                              danger
+                              className="backroom-touch"
+                              aria-label={`Delete ${supplier.name}`}
+                              icon={<Icon path={deletePath} outline />}
+                              onClick={() => remove(supplier)}
+                            >
+                              Delete
+                            </Button>
+                          ) : null}
                         </>
                       )}
                     </div>
@@ -606,35 +618,41 @@ export function SupplierListPage() {
                 </time>
               )}
             />
-            <Table.Column<Supplier>
-              title="Actions"
-              key="actions"
-              width={104}
-              className="backroom-actions"
-              render={(_, supplier) =>
-                pending[supplier.id] ? (
-                  undoOrWait(supplier)
-                ) : (
-                  <Space size={4}>
-                    <Button
-                      type="text"
-                      aria-label={`Edit ${supplier.name}`}
-                      title="Edit"
-                      icon={<Icon path={editPath} outline />}
-                      onClick={() => edit(supplier.id)}
-                    />
-                    <Button
-                      type="text"
-                      danger
-                      aria-label={`Delete ${supplier.name}`}
-                      title="Delete"
-                      icon={<Icon path={deletePath} outline />}
-                      onClick={() => remove(supplier)}
-                    />
-                  </Space>
-                )
-              }
-            />
+            {canEdit || canDelete ? (
+              <Table.Column<Supplier>
+                title="Actions"
+                key="actions"
+                width={104}
+                className="backroom-actions"
+                render={(_, supplier) =>
+                  pending[supplier.id] ? (
+                    undoOrWait(supplier)
+                  ) : (
+                    <Space size={4}>
+                      {canEdit ? (
+                        <Button
+                          type="text"
+                          aria-label={`Edit ${supplier.name}`}
+                          title="Edit"
+                          icon={<Icon path={editPath} outline />}
+                          onClick={() => edit(supplier.id)}
+                        />
+                      ) : null}
+                      {canDelete ? (
+                        <Button
+                          type="text"
+                          danger
+                          aria-label={`Delete ${supplier.name}`}
+                          title="Delete"
+                          icon={<Icon path={deletePath} outline />}
+                          onClick={() => remove(supplier)}
+                        />
+                      ) : null}
+                    </Space>
+                  )
+                }
+              />
+            ) : null}
           </Table>
         </div>
       )}

@@ -1,7 +1,7 @@
 // Types of the API, generated from apps/api/openapi.yaml into schema.d.ts by
 // `pnpm gen:api`. Nothing here is written by hand except these aliases: a type
 // that describes the API must come from the generated file, never be redeclared.
-import type { components } from "./schema";
+import type { components, operations } from "./schema";
 
 export type { components, operations, paths } from "./schema";
 
@@ -11,6 +11,8 @@ export type ApiError = Schemas["Error"];
 export type Me = Schemas["Me"];
 export type MeBranch = Schemas["MeBranch"];
 export type Permissions = Schemas["Permissions"];
+export type PermissionsResponse =
+  operations["getPermissions"]["responses"][200]["content"]["application/json"];
 export type CrudFilter = Schemas["CrudFilter"];
 export type MeResponse = Schemas["MeResponse"];
 export type LoginRequest = Schemas["LoginRequest"];

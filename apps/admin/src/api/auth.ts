@@ -4,6 +4,7 @@ import type {
   ForgotPasswordRequest,
   LoginRequest,
   MeResponse,
+  PermissionsResponse,
   ResetPasswordRequest,
   UpdateMeRequest,
 } from "./index";
@@ -16,6 +17,13 @@ export const login = (body: LoginRequest) =>
 export const logout = () => request<void>("POST", `${base}/logout`);
 
 export const getMe = () => request<MeResponse>("GET", `${base}/me`);
+
+// The role and permissions in one branch. The branch is named in the header
+// (`request` replaces it with the active branch when a page of one is shown).
+export const getPermissions = (branchId: string) =>
+  request<PermissionsResponse>("GET", `${base}/permissions`, {
+    headers: { "X-Branch-Id": branchId },
+  });
 
 export const updateMe = (body: UpdateMeRequest) =>
   request<MeResponse>("PATCH", `${base}/me`, { body });

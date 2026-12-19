@@ -447,7 +447,58 @@ columns List to Delete, then `Other`), or a labelled group a resource below
 unchecked and not in `global_permissions`: the API refuses to let a role gain a
 permission its editor does not hold, so the page does not offer it; one the
 role already has can be unchecked, and then stays locked. `All` toggles only
-the cells that are not locked. Hiding menu items by permission is issue #23.
+the cells that are not locked.
+
+## Access control
+
+What the user may do is read from one `GET /auth/permissions` per branch
+(`src/providers/access-control.ts`), cached in the query client under
+`["permissions", <branch id>]`. `accessControlProvider.can` and the `useAccess`
+hook (`src/access.tsx`) answer from it: a Refine resource maps to a permission
+resource (`stock-levels` to `stock`), the dashboard's `list` is `dashboard:show`,
+named actions (`view_cost`, `adjust`) pass through, an unknown resource or
+action is `false`. Branch resources (`stock`, `dashboard`) read `permissions`,
+global ones (products, categories, suppliers, uploads, roles) read
+`global_permissions`. Refine's own `useCan` cache is switched off
+(`queryOptions: { staleTime: 0, gcTime: 0 }`), and `hideIfUnauthorized` is on.
+
+- The permissions of the other branches are removed with the rest of the cache
+  (`adoptCache` keeps only the branch being opened, `dropCachedData` all of
+  them at sign-out), the key carries the branch and an answer whose
+  `branch_id` is not the page's is never used. A 403 `forbidden` on any request
+  reads them again once per page view (`recheckPermissions`, the same pattern
+  as `recheckBranches`).
+- While they load nothing protected shows: a page has a quiet placeholder, a
+  control is absent, the sider is empty. A failure is an inline `Could not
+load your permissions.` with `Retry`.
+- `RequirePermission` (`src/guards.tsx`) wraps every resource route with the
+  action it needs (`list`, `create` for `/new`, `edit` for `/:id/edit`); without
+  it the page area shows `NoPermission` (the same copy everywhere, with a link
+  to the first sider item the user may list, or "anything in this branch" when
+  there is none). `Landing` sends `/b/<code>` to that item when the user may
+  not open the dashboard.
+- A control the user may not use is absent, not disabled: the `New ...`
+  buttons, row Edit and Delete (products, suppliers, categories, roles), each
+  item of the category row menu by its action (dragging needs `edit`), the
+  product bulk bar (Change price and Archive need `edit`, Delete needs
+  `delete`; with none the selection column and the bar are gone), the link on a
+  product's name (`edit`), and the image field's upload and replace
+  (`uploads:create`; without it the image is only shown).
+- `cost_price`: without `products:view_cost` the product form has no Cost price
+  field and no hint, the key is never sent (create, auto-save, bulk), and the
+  missing value is not a change (`FormValues.cost_price` and `Wire.cost_price`
+  are `undefined`). A 422 whose field message is `is not allowed` reads the
+  permissions again like a 403 `forbidden`: the field goes, the save-time strip
+  drops the key, the next submit or auto-save succeeds, and the form says once,
+  where the field was, that the cost price was left out.
+- Kept pages: a form route (`products` and `roles`, `/new` and `/:id/edit`)
+  that was allowed when the user reached it stays mounted, with what was typed,
+  until the user leaves its path, even when the permission goes meanwhile
+  (`keep` on `RequirePermission`, which adds a warning above the page) or the
+  branch stops being theirs (`BranchGate`). The page's own inline refusal is
+  what shows for each further attempt. List routes follow the permissions.
+  The tree is the same with and without the notice, or the page would mount
+  again; `NoPermission` is for a path access was never granted for.
 
 ## Known warnings
 

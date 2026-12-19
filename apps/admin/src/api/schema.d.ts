@@ -437,9 +437,9 @@ export interface paths {
          *     `created_at`, `updated_at`. Filterable: those and `category.id`
          *     (`eq`, `ne`, `in`, `nin`); `status` takes `eq`, `ne`, `in`, `nin`;
          *     `price` and `cost_price` take the numeric operators on satang.
-         *     Cursor mode is not offered. Needs `products:list`. `cost_price` is
-         *     still returned to and filterable by every caller; the field-level rule
-         *     (`products:view_cost`) comes later.
+         *     Cursor mode is not offered. Needs `products:list`. `cost_price` needs
+         *     `products:view_cost` as well: without it the field is absent from every
+         *     row, and sorting or filtering on it is a 422 like any unknown field.
          */
         get: operations["listProducts"];
         put?: never;
@@ -452,7 +452,10 @@ export interface paths {
          *     of one request cannot share a SKU (`is repeated` on the second).
          *     `name` is 1 to 200 characters. `category_id` must name a category (422
          *     `does not exist` otherwise). `status` defaults to `draft`. `price` and
-         *     `cost_price` (default 0) are integer satang, 0 to 99,999,999,999.
+         *     `cost_price` (default 0) are integer satang, 0 to 99,999,999,999. A
+         *     body that contains the key `cost_price` at all, whatever its value, is
+         *     refused with 422 `is not allowed` unless the caller holds
+         *     `products:view_cost`; the key is also absent from the response then.
          *     `variants` holds 1 to 50 items; a variant's `price_delta` (default 0)
          *     is satang, at most 99,999,999,999 in absolute value, and `price +
          *     price_delta` must not be negative. A variant item cannot carry an `id`
@@ -1252,9 +1255,10 @@ export interface components {
             price: number;
             /**
              * Format: int64
-             * @description Satang. Returned to every caller until the field-level rule (`products:view_cost`) arrives.
+             * @description Satang. Present only for a caller who holds `products:view_cost`
+             *     (in any active branch); without it the key is absent, not `null`.
              */
-            cost_price: number;
+            cost_price?: number;
             category: components["schemas"]["ProductCategory"];
             /** @description The product's image, or `null`. */
             image: components["schemas"]["ProductImage"] | null;
@@ -1297,9 +1301,10 @@ export interface components {
             price: number;
             /**
              * Format: int64
-             * @description Satang. Returned to every caller until the field-level rule (`products:view_cost`) arrives.
+             * @description Satang. Present only for a caller who holds `products:view_cost`
+             *     (in any active branch); without it the key is absent, not `null`.
              */
-            cost_price: number;
+            cost_price?: number;
             category: components["schemas"]["ProductCategory"];
             /** @description The product's image, or `null`. */
             image: components["schemas"]["ProductImage"] | null;
@@ -1392,7 +1397,7 @@ export interface components {
             price: number;
             /**
              * Format: int64
-             * @description Satang, 0 to 99,999,999,999; defaults to 0.
+             * @description Satang, 0 to 99,999,999,999; defaults to 0. Needs `products:view_cost`, and without it the key must not be sent (422 `is not allowed`).
              */
             cost_price?: number;
             /**
@@ -1431,7 +1436,7 @@ export interface components {
             price?: number;
             /**
              * Format: int64
-             * @description Satang, 0 to 99,999,999,999; never `null`.
+             * @description Satang, 0 to 99,999,999,999; never `null`. Needs `products:view_cost`, and without it the key must not be sent (422 `is not allowed`).
              */
             cost_price?: number;
             /**

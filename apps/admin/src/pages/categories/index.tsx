@@ -36,6 +36,7 @@ import {
   unreachableText,
 } from "../../api/errors";
 import type { RequestError } from "../../api/http";
+import { useAccess } from "../../access";
 import { dragHandlePath, Icon, morePath, plusPath } from "../../icons";
 import { MoveModal } from "./move-modal";
 import { NameModal, type Outcome } from "./name-modal";
@@ -129,6 +130,12 @@ export function CategoriesPage() {
     CategoryMove
   >();
   const { mutateAsync: deleteCategory } = useDelete<Category, RequestError>();
+  // What the user may do to a category: a control they may not use is absent.
+  // Each item of a row's menu needs its own action; dragging needs `edit`.
+  const { can } = useAccess();
+  const canCreate = can("categories", "create");
+  const canEdit = can("categories", "edit");
+  const canDelete = can("categories", "delete");
 
   // The tree is read as one request, not as a list of rows, so it goes through
   // `useCustom`. A failed load leaves the last tree that loaded in `data`.
@@ -496,32 +503,44 @@ export function CategoriesPage() {
     const last = node.position >= siblings.length - 1;
     return {
       items: [
-        {
-          key: "add",
-          label: item(
-            "Add subcategory",
-            atDepthLimit ? depthMessage : undefined,
-          ),
-          disabled: atDepthLimit,
-        },
-        { key: "rename", label: "Rename", disabled: busy },
-        {
-          key: "up",
-          label: item("Move up", first ? firstText : undefined),
-          disabled: first || busy,
-        },
-        {
-          key: "down",
-          label: item("Move down", last ? lastText : undefined),
-          disabled: last || busy,
-        },
-        { key: "move", label: "Move to…", disabled: busy },
-        {
-          key: "delete",
-          label: item("Delete", inUse ? deleteBlocked : undefined),
-          danger: true,
-          disabled: inUse || busy,
-        },
+        ...(canCreate
+          ? [
+              {
+                key: "add",
+                label: item(
+                  "Add subcategory",
+                  atDepthLimit ? depthMessage : undefined,
+                ),
+                disabled: atDepthLimit,
+              },
+            ]
+          : []),
+        ...(canEdit
+          ? [
+              { key: "rename", label: "Rename", disabled: busy },
+              {
+                key: "up",
+                label: item("Move up", first ? firstText : undefined),
+                disabled: first || busy,
+              },
+              {
+                key: "down",
+                label: item("Move down", last ? lastText : undefined),
+                disabled: last || busy,
+              },
+              { key: "move", label: "Move to…", disabled: busy },
+            ]
+          : []),
+        ...(canDelete
+          ? [
+              {
+                key: "delete",
+                label: item("Delete", inUse ? deleteBlocked : undefined),
+                danger: true,
+                disabled: inUse || busy,
+              },
+            ]
+          : []),
       ],
       onClick: ({ key, domEvent }) => {
         domEvent.stopPropagation();
@@ -564,24 +583,26 @@ export function CategoriesPage() {
             {count}
           </Typography.Text>
         ) : null}
-        <Dropdown
-          trigger={["click"]}
-          placement="bottomRight"
-          menu={menuFor(node)}
-          // From the keyboard the first enabled item takes focus; Escape
-          // closes the menu and gives focus back (rc-dropdown listens on
-          // `window`, so the button must not stop its key events).
-          autoFocus
-        >
-          <Button
-            type="text"
-            className={phone ? "backroom-touch" : ""}
-            aria-label={`Actions for ${node.name}`}
-            aria-haspopup="menu"
-            data-category-more={node.id}
-            icon={<Icon path={morePath} />}
-          />
-        </Dropdown>
+        {canCreate || canEdit || canDelete ? (
+          <Dropdown
+            trigger={["click"]}
+            placement="bottomRight"
+            menu={menuFor(node)}
+            // From the keyboard the first enabled item takes focus; Escape
+            // closes the menu and gives focus back (rc-dropdown listens on
+            // `window`, so the button must not stop its key events).
+            autoFocus
+          >
+            <Button
+              type="text"
+              className={phone ? "backroom-touch" : ""}
+              aria-label={`Actions for ${node.name}`}
+              aria-haspopup="menu"
+              data-category-more={node.id}
+              icon={<Icon path={morePath} />}
+            />
+          </Dropdown>
+        ) : null}
       </span>
     );
   }
@@ -602,12 +623,15 @@ export function CategoriesPage() {
           alignItems: "center",
           justifyContent: "space-between",
           gap: 12,
+          // The space under the heading does not depend on what follows it
+          // (the drag hint is only there for some users and widths).
+          marginBottom: 16,
         }}
       >
         <Typography.Title level={2} style={{ margin: 0 }}>
           Categories
         </Typography.Title>
-        {empty ? null : (
+        {empty || !canCreate ? null : (
           <Button
             ref={newButton}
             type="primary"
@@ -640,12 +664,14 @@ export function CategoriesPage() {
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description="No categories yet."
         >
-          <Button
-            type="primary"
-            onClick={() => setDialog({ kind: "create", parent: null })}
-          >
-            New category
-          </Button>
+          {canCreate ? (
+            <Button
+              type="primary"
+              onClick={() => setDialog({ kind: "create", parent: null })}
+            >
+              New category
+            </Button>
+          ) : null}
         </Empty>
       ) : roots === undefined ? (
         showFailure ? null : (
@@ -653,17 +679,16 @@ export function CategoriesPage() {
         )
       ) : (
         <>
-          {phone ? null : (
+          {phone || !canEdit ? null : (
             <Typography.Paragraph
               type="secondary"
-              style={{ margin: "8px 0 0" }}
+              style={{ margin: "0 0 8px" }}
             >
               {dragHint}
             </Typography.Paragraph>
           )}
           <Tree
             className="backroom-category-tree"
-            style={{ marginTop: 16 }}
             aria-label="Categories"
             blockNode
             selectable={false}
@@ -673,7 +698,9 @@ export function CategoriesPage() {
             onExpand={(keys) => setExpanded(keys.map(String))}
             titleRender={row}
             draggable={
-              phone || busy ? false : { icon: <Icon path={dragHandlePath} /> }
+              phone || busy || !canEdit
+                ? false
+                : { icon: <Icon path={dragHandlePath} /> }
             }
             allowDrop={allowDrop}
             onDrop={onDrop}
