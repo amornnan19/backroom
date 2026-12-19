@@ -25,6 +25,7 @@ import {
   categoryIcon,
   dashboardIcon,
   productIcon,
+  roleIcon,
   stockIcon,
   supplierIcon,
 } from "./icons";
@@ -33,6 +34,9 @@ import { CategoriesPage } from "./pages/categories";
 import { ProductCreatePage } from "./pages/products/create";
 import { ProductEditPage } from "./pages/products/edit";
 import { ProductListPage } from "./pages/products/list";
+import { RoleCreatePage } from "./pages/roles/create";
+import { RoleEditPage } from "./pages/roles/edit";
+import { RoleListPage } from "./pages/roles/list";
 import { StockListPage } from "./pages/stock/list";
 import { SupplierListPage } from "./pages/suppliers/list";
 import { authProvider, registerDataCache } from "./providers/auth-provider";
@@ -68,6 +72,7 @@ const legacyPaths = [
   "/products/new",
   "/products/:id/edit",
   "/suppliers",
+  "/roles",
 ];
 
 export default function App() {
@@ -119,6 +124,13 @@ export default function App() {
                 list: "/b/:branch/suppliers",
                 meta: { label: "Suppliers", icon: supplierIcon },
               },
+              {
+                name: "roles",
+                list: "/b/:branch/roles",
+                create: "/b/:branch/roles/new",
+                edit: "/b/:branch/roles/:id/edit",
+                meta: { label: "Roles", icon: roleIcon },
+              },
             ]}
             options={{
               syncWithLocation: true,
@@ -149,6 +161,9 @@ export default function App() {
                   />
                   <Route path="stock" element={<StockListPage />} />
                   <Route path="suppliers" element={<SupplierListPage />} />
+                  <Route path="roles" element={<RoleListPage />} />
+                  <Route path="roles/new" element={<RoleCreatePage />} />
+                  <Route path="roles/:id/edit" element={<RoleEditPage />} />
                   <Route path="*" element={<ErrorComponent />} />
                 </Route>
                 <Route

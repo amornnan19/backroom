@@ -39,3 +39,7 @@ export type ProductUpdate = Schemas["ProductUpdate"];
 export type ProductVariantInput = Schemas["ProductVariantInput"];
 export type ProductImage = Schemas["ProductImage"];
 export type UploadResponse = Schemas["UploadResponse"];
+export type Role = Schemas["Role"];
+export type RoleCreate = Schemas["RoleCreate"];
+export type RoleUpdate = Schemas["RoleUpdate"];
+export type PermissionResource = Schemas["PermissionResource"];

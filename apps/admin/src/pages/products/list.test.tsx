@@ -121,7 +121,14 @@ describe("products list", () => {
     const menu = within(screen.getByRole("menu"));
     expect(
       menu.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["Dashboard", "Categories", "Products", "Stock", "Suppliers"]);
+    ).toEqual([
+      "Dashboard",
+      "Categories",
+      "Products",
+      "Stock",
+      "Suppliers",
+      "Roles",
+    ]);
     expect(menu.getByRole("link", { name: "Products" })).toHaveAttribute(
       "href",
       "/b/BKK/products",

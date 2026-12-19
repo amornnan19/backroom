@@ -231,8 +231,7 @@ export interface paths {
          *     parameter. Sortable: `name`, `email`, `created_at`, `updated_at`.
          *     Filterable (text operators, and the numeric ones for the times):
          *     `name`, `phone`, `email`, `created_at`, `updated_at`. Cursor mode is not
-         *     offered. Any signed-in staff member may call it for now; roles come with
-         *     the permissions work.
+         *     offered. Needs `suppliers:list`.
          */
         get: operations["listSuppliers"];
         put?: never;
@@ -306,8 +305,7 @@ export interface paths {
          *     other list parameter. Sortable: `name`, `position`, `created_at`,
          *     `updated_at`. Filterable: those and `parent.id` (`eq`, `ne`, `in`,
          *     `nin`, `null` for the roots, `nnull` for the rest). Cursor mode is not
-         *     offered. Any signed-in staff member may call it for now; roles come with
-         *     the permissions work.
+         *     offered. Needs `categories:list`.
          */
         get: operations["listCategories"];
         put?: never;
@@ -439,9 +437,9 @@ export interface paths {
          *     `created_at`, `updated_at`. Filterable: those and `category.id`
          *     (`eq`, `ne`, `in`, `nin`); `status` takes `eq`, `ne`, `in`, `nin`;
          *     `price` and `cost_price` take the numeric operators on satang.
-         *     Cursor mode is not offered. Any signed-in staff member may call it for
-         *     now, and `cost_price` is returned to and filterable by every one of
-         *     them; roles and field-level permissions come later.
+         *     Cursor mode is not offered. Needs `products:list`. `cost_price` is
+         *     still returned to and filterable by every caller; the field-level rule
+         *     (`products:view_cost`) comes later.
          */
         get: operations["listProducts"];
         put?: never;
@@ -611,8 +609,7 @@ export interface paths {
          *     read to the end. Every refusal is a 422 on `file`: `is required` (no
          *     `file` part, an empty file, or a body that is not a multipart message),
          *     `is too large`, or `must be a JPEG, PNG or WebP image`. Further `file`
-         *     parts are ignored. Any signed-in staff member may upload for now;
-         *     roles come later. Nothing deletes an upload, and one that no product
+         *     parts are ignored. Needs `uploads:create`. Nothing deletes an upload, and one that no product
          *     refers to stays. The whole request has 2 minutes to arrive, longer than
          *     the server's usual limit; a body still unfinished then is a 408
          *     `request timeout`.
@@ -639,8 +636,7 @@ export interface paths {
          * @description The bytes of the image, found by the upload's id alone: no route takes
          *     a path or a file name. A malformed id is a 404 too, and so is a row
          *     whose file is gone. Range and conditional requests are answered as
-         *     usual for a file (206, 304, 416). Any signed-in staff member may read
-         *     any upload for now.
+         *     usual for a file (206, 304, 416). Needs `products:list` or `products:show`.
          */
         get: operations["getUploadContent"];
         put?: never;
@@ -668,8 +664,7 @@ export interface paths {
          *     exactly those levels of the branch, ordered by id; an id of another
          *     branch is left out. Sortable and filterable: `variant.sku`,
          *     `variant.name`, `product.name`, `on_hand`, `reserved`, `updated_at`.
-         *     Any signed-in staff member of the branch may call it for now; roles
-         *     come with the permissions work.
+         *     Needs `stock:list` in the role the staff member holds in that branch.
          */
         get: operations["listStockLevels"];
         put?: never;
@@ -699,6 +694,139 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/permissions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The permission catalogue
+         * @description Every permission a role can hold, grouped by resource, in display order.
+         *     A permission is `<resource>:<action>`.
+         */
+        get: operations["listPermissions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List roles
+         * @description Page mode (`page`, `per_page`, `sort`, `filters`) answers `{data,
+         *     total}`; the default order is `name`. `ids` (many mode) answers `{data}`
+         *     with exactly those roles, ordered by id, and takes no other list
+         *     parameter. Sortable and filterable: `name`, `updated_at`. Cursor mode is
+         *     not offered.
+         */
+        get: operations["listRoles"];
+        put?: never;
+        /**
+         * Create a role
+         * @description `name` is required, 1 to 60 characters after trimming, without control
+         *     characters, and unique (422 `already exists` on `name`). `permissions`
+         *     is a list of catalogue strings, stored sorted and without duplicates;
+         *     one that is not in the catalogue is 422 `contains an unknown
+         *     permission`, and one the caller does not hold themselves (in any active
+         *     branch) is 422 `contains a permission you do not hold`.
+         */
+        post: operations["createRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/roles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The role's id (uuid, the 36-character form). */
+                id: components["parameters"]["RoleId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one role
+         * @description A malformed id is a 404 too, since no such record can exist.
+         */
+        get: operations["getRole"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a role
+         * @description Takes no `version`. A role that any staff member holds is 409 `role is
+         *     assigned to staff` and stays.
+         */
+        delete: operations["deleteRole"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a role
+         * @description A partial update: a field that is absent is unchanged. `version` is
+         *     required and must be the one the client read; a stale one is 409
+         *     `record was changed by someone else` and nothing is changed.
+         *     `permissions` is the whole new list. Removing a permission needs only
+         *     `roles:edit`; adding one the caller does not hold is 422 `contains a
+         *     permission you do not hold` on `permissions`, and nothing is changed.
+         *     A change that would leave no active staff member holding both
+         *     `roles:edit` and `staff:edit` is 422 `would leave nobody able to manage
+         *     roles and staff` on `permissions`. The same rules as `createRole` apply
+         *     to each field.
+         */
+        patch: operations["updateRole"];
+        trace?: never;
+    };
+    "/api/v1/staff/{staffId}/branches/{branchId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The staff member's id (uuid, the 36-character form). */
+                staffId: components["parameters"]["StaffId"];
+                /** @description The branch's id (uuid, the 36-character form). */
+                branchId: components["parameters"]["PathBranchId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Give a staff member a role in a branch
+         * @description Creates the assignment or replaces the role the staff member holds in
+         *     the branch. Needs `staff:edit` in the role the caller holds in the
+         *     branch of the path (not the `X-Branch-Id` header); a branch that is
+         *     unknown, inactive or not the caller's is the same 403 `forbidden`. An
+         *     unknown staff member is 404. Refused with 422 on `role_id`: `does not
+         *     exist`; `grants a permission you do not hold` (the role holds a
+         *     permission the caller lacks in that branch); `you cannot change your
+         *     own role`; `would leave nobody able to manage roles and staff`.
+         */
+        put: operations["assignRole"];
+        post?: never;
+        /**
+         * Remove a staff member from a branch
+         * @description Removes the assignment. The same permission rule as `assignRole`. No
+         *     assignment is 404. Refused with 422 on `role_id`: `you cannot change
+         *     your own role`; `would leave nobody able to manage roles and staff`.
+         */
+        delete: operations["unassignRole"];
         options?: never;
         head?: never;
         patch?: never;
@@ -771,8 +899,14 @@ export interface components {
             /** Format: uuid */
             branch_id: string;
             role: string;
-            /** @description Strings `resource:action`, sorted. */
+            /** @description Strings `resource:action` the role grants in that branch, sorted. */
             permissions: string[];
+            /**
+             * @description Strings `resource:action` the staff member holds over global data
+             *     (products, categories, suppliers, uploads, roles): the union over
+             *     every assignment to an active branch, sorted.
+             */
+            global_permissions: string[];
         };
         LoginRequest: {
             /** @description Trimmed and lower-cased; required, at most 254 bytes. */
@@ -851,6 +985,82 @@ export interface components {
         /** @description Many mode (`ids`). */
         SupplierMany: {
             data: components["schemas"]["Supplier"][];
+        };
+        Role: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description Strings `resource:action` from the catalogue, sorted, without duplicates. */
+            permissions: string[];
+            /** @description How many staff members hold the role in at least one branch. */
+            staff_count: number;
+            /** Format: int32 */
+            version: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        RoleResponse: {
+            data: components["schemas"]["Role"];
+        };
+        /** @description Page mode. */
+        RoleList: {
+            data: components["schemas"]["Role"][];
+            total: number;
+        };
+        /** @description Many mode (`ids`). */
+        RoleMany: {
+            data: components["schemas"]["Role"][];
+        };
+        RoleCreate: {
+            name: string;
+            /** @description Absent or empty means none. */
+            permissions?: string[];
+        };
+        RoleUpdate: {
+            /** Format: int32 */
+            version: number;
+            name?: string;
+            /** @description The whole new list; absent leaves the role's permissions alone. */
+            permissions?: string[];
+        };
+        PermissionResource: {
+            /** @description The part of a permission before the colon. */
+            resource: string;
+            /** @description The part after the colon, in display order. */
+            actions: string[];
+        };
+        PermissionCatalogue: {
+            data: components["schemas"]["PermissionResource"][];
+        };
+        AssignmentRequest: {
+            /** Format: uuid */
+            role_id: string;
+        };
+        Assignment: {
+            /** Format: uuid */
+            staff_id: string;
+            /** Format: uuid */
+            branch_id: string;
+            role: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            };
+            /** Format: int32 */
+            version: number;
+        };
+        AssignmentResponse: {
+            data: components["schemas"]["Assignment"];
+        };
+        AssignmentRemoved: {
+            data: {
+                /** Format: uuid */
+                staff_id: string;
+                /** Format: uuid */
+                branch_id: string;
+            };
         };
         StockLevelRef: {
             /** Format: uuid */
@@ -1042,7 +1252,7 @@ export interface components {
             price: number;
             /**
              * Format: int64
-             * @description Satang. Returned to every signed-in staff member until field-level permissions arrive.
+             * @description Satang. Returned to every caller until the field-level rule (`products:view_cost`) arrives.
              */
             cost_price: number;
             category: components["schemas"]["ProductCategory"];
@@ -1087,7 +1297,7 @@ export interface components {
             price: number;
             /**
              * Format: int64
-             * @description Satang. Returned to every signed-in staff member until field-level permissions arrive.
+             * @description Satang. Returned to every caller until the field-level rule (`products:view_cost`) arrives.
              */
             cost_price: number;
             category: components["schemas"]["ProductCategory"];
@@ -1304,7 +1514,8 @@ export interface components {
         };
         /**
          * @description Authenticated but not allowed: an invalid CSRF token, a cross-origin
-         *     unsafe request, or a branch the staff member does not belong to.
+         *     unsafe request, or a missing permission (`forbidden`, the same answer
+         *     whichever permission is missing).
          */
         Forbidden: {
             headers: {
@@ -1331,7 +1542,9 @@ export interface components {
         /**
          * @description The staff member cannot use the branch in `X-Branch-Id`: it does not
          *     exist, is inactive, or is not assigned to them. The answer is the same
-         *     for the three, so it does not reveal which branches exist.
+         *     for the three, so it does not reveal which branches exist. A staff member
+         *     whose role in the branch lacks the route's permission gets 403
+         *     `forbidden` instead.
          */
         NoBranchAccess: {
             headers: {
@@ -1494,6 +1707,12 @@ export interface components {
         StockLevelId: string;
         /** @description The supplier's id (uuid, the 36-character form). */
         SupplierId: string;
+        /** @description The role's id (uuid, the 36-character form). */
+        RoleId: string;
+        /** @description The staff member's id (uuid, the 36-character form). */
+        StaffId: string;
+        /** @description The branch's id (uuid, the 36-character form). */
+        PathBranchId: string;
         /** @description The category's id (uuid, the 36-character form). */
         CategoryId: string;
         /** @description The product's id (uuid, the 36-character form). */
@@ -1893,6 +2112,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             405: components["responses"]["MethodNotAllowed"];
             422: components["responses"]["Validation"];
             503: components["responses"]["ServiceUnavailable"];
@@ -1962,6 +2182,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             405: components["responses"]["MethodNotAllowed"];
             503: components["responses"]["ServiceUnavailable"];
@@ -2100,6 +2321,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             405: components["responses"]["MethodNotAllowed"];
             422: components["responses"]["Validation"];
             503: components["responses"]["ServiceUnavailable"];
@@ -2166,6 +2388,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             405: components["responses"]["MethodNotAllowed"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -2193,6 +2416,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             405: components["responses"]["MethodNotAllowed"];
             503: components["responses"]["ServiceUnavailable"];
@@ -2377,6 +2601,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             405: components["responses"]["MethodNotAllowed"];
             422: components["responses"]["Validation"];
             503: components["responses"]["ServiceUnavailable"];
@@ -2572,6 +2797,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             405: components["responses"]["MethodNotAllowed"];
             503: components["responses"]["ServiceUnavailable"];
@@ -2735,6 +2961,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             405: components["responses"]["MethodNotAllowed"];
             503: components["responses"]["ServiceUnavailable"];
@@ -2845,6 +3072,327 @@ export interface operations {
             403: components["responses"]["NoBranchAccess"];
             404: components["responses"]["NotFound"];
             405: components["responses"]["MethodNotAllowed"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listPermissions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The catalogue. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionCatalogue"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            405: components["responses"]["MethodNotAllowed"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listRoles: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Page number, from 1 (default 1), page mode only. `(page - 1) * per_page`
+                 *     above 100000 is a 422: page deeper through filters or the cursor.
+                 */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page, 1 to 100 (default 20). `0` is not allowed. */
+                per_page?: components["parameters"]["PerPage"];
+                /**
+                 * @description Page mode only. Comma-separated fields, `-` prefix for descending, for
+                 *     example `-created_at,name`. At most 3 keys, each sortable for the
+                 *     resource, no repeats. The id is always the last key, so pages never
+                 *     overlap.
+                 */
+                sort?: components["parameters"]["Sort"];
+                /**
+                 * @description The JSON of Refine's `CrudFilters` array, URL-encoded. At most 8192
+                 *     bytes, groups nested at most 3 deep, at most 20 conditions, string
+                 *     values at most 200 characters, `in`/`nin` lists of 1 to 100 items, no
+                 *     empty group, no keys other than `field`, `operator` and `value`. The top
+                 *     level is AND. Each resource declares which fields and operators it
+                 *     accepts; anything else is a 422 on `filters`.
+                 */
+                filters?: components["parameters"]["Filters"];
+                /**
+                 * @description Many mode (`getMany`): 1 to 100 comma-separated uuids, duplicates
+                 *     removed; no other list parameter. Rows come back ordered by id.
+                 */
+                ids?: components["parameters"]["Ids"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of roles with the total, or the roles asked for by `ids`. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleList"] | components["schemas"]["RoleMany"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            405: components["responses"]["MethodNotAllowed"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    createRole: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleCreate"];
+            };
+        };
+        responses: {
+            /** @description The role as stored. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            405: components["responses"]["MethodNotAllowed"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getRole: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The role's id (uuid, the 36-character form). */
+                id: components["parameters"]["RoleId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The role. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    deleteRole: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                /** @description The role's id (uuid, the 36-character form). */
+                id: components["parameters"]["RoleId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deleted role. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    updateRole: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                /** @description The role's id (uuid, the 36-character form). */
+                id: components["parameters"]["RoleId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleUpdate"];
+            };
+        };
+        responses: {
+            /** @description The role after the update. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    assignRole: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                /** @description The staff member's id (uuid, the 36-character form). */
+                staffId: components["parameters"]["StaffId"];
+                /** @description The branch's id (uuid, the 36-character form). */
+                branchId: components["parameters"]["PathBranchId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignmentRequest"];
+            };
+        };
+        responses: {
+            /** @description The assignment as stored. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    unassignRole: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                /** @description The staff member's id (uuid, the 36-character form). */
+                staffId: components["parameters"]["StaffId"];
+                /** @description The branch's id (uuid, the 36-character form). */
+                branchId: components["parameters"]["PathBranchId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The removed assignment. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssignmentRemoved"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            422: components["responses"]["Validation"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };

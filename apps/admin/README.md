@@ -436,6 +436,19 @@ moves that button into the header (`.backroom-sider > .ant-btn`: `top: 12px`)
 and, on a phone, 12 px in from the screen edge (`left: 12px`). Revisit it
 when `@refinedev/antd` is upgraded.
 
+## Roles
+
+`/b/:branch/roles`, `/roles/new` and `/roles/:id/edit` (`src/pages/roles`). The
+editor reads the catalogue (`GET /permissions`) and the user's
+`global_permissions` (`GET /auth/permissions`) afresh each time it opens. The
+permission matrix is a real table (caption `Permissions`, a row a resource,
+columns List to Delete, then `Other`), or a labelled group a resource below
+576 px. A cell is **locked** (disabled, with `Locked` under it) while it is
+unchecked and not in `global_permissions`: the API refuses to let a role gain a
+permission its editor does not hold, so the page does not offer it; one the
+role already has can be unchecked, and then stays locked. `All` toggles only
+the cells that are not locked. Hiding menu items by permission is issue #23.
+
 ## Known warnings
 
 - Dev only: `Warning: [antd: Menu] children is deprecated. Please use items
