@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -745,5 +746,73 @@ func TestSqlcListActiveBranches(t *testing.T) {
 	}
 	if _, err := q.GetBranch(ctx, uuid.New()); !errors.Is(err, pgx.ErrNoRows) {
 		t.Errorf("GetBranch of unknown id: %v, want pgx.ErrNoRows", err)
+	}
+}
+
+func TestInvitationsTable(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	var staff, branch, role uuid.UUID
+	if err := pool.QueryRow(ctx, `insert into staff (email, name, password_hash) values ('inviter@example.test', 'I', 'x') returning id`).Scan(&staff); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `insert into branches (name, code) values ('B', 'BR') returning id`).Scan(&branch); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `insert into roles (name) values ('r') returning id`).Scan(&role); err != nil {
+		t.Fatal(err)
+	}
+	insert := func(email, hash string) error {
+		_, err := pool.Exec(ctx, `insert into invitations (email, name, branch_id, role_id, invited_by, token_hash, expires_at)
+			values ($1, 'N', $2, $3, $4, $5, now() + interval '7 days')`, email, branch, role, staff, []byte(hash))
+		return err
+	}
+	if err := insert("new@example.test", "h1"); err != nil {
+		t.Fatal(err)
+	}
+	expectCode(t, insert("NEW2@example.test", "h2"), checkViolation, "an address that is not lower-case")
+	expectCode(t, insert("new@example.test", "h3"), uniqueViolation, "a second open invitation for one address")
+	expectCode(t, insert("other@example.test", "h1"), uniqueViolation, "a repeated token hash")
+
+	// Once revoked or accepted, the address can be invited again.
+	mustExec(t, pool, `update invitations set revoked_at = now() where email = 'new@example.test'`)
+	if err := insert("new@example.test", "h4"); err != nil {
+		t.Errorf("an invitation after a revoked one: %v", err)
+	}
+	_, err := pool.Exec(ctx, `update invitations set accepted_at = now(), accepted_staff_id = $1 where token_hash = 'h1'`, staff)
+	expectCode(t, err, checkViolation, "accepted and revoked at once")
+	_, err = pool.Exec(ctx, `update invitations set accepted_at = now() where token_hash = 'h4'`)
+	expectCode(t, err, checkViolation, "accepted by nobody")
+	_, err = pool.Exec(ctx, `update invitations set accepted_staff_id = $1 where token_hash = 'h4'`, staff)
+	expectCode(t, err, checkViolation, "a staff member without an accepted_at")
+
+	for _, q := range []struct{ sql, what string }{
+		{`delete from branches where id = $1`, "a branch with an invitation"},
+		{`delete from staff where id = $1`, "a staff member who invited"},
+	} {
+		id := branch
+		if strings.Contains(q.sql, "staff") {
+			id = staff
+		}
+		_, err := pool.Exec(ctx, q.sql, id)
+		expectCode(t, err, restrictViolation, q.what)
+	}
+
+	// A closed invitation does not pin its role; an open one needs it.
+	_, err = pool.Exec(ctx, `insert into invitations (email, name, branch_id, role_id, invited_by, token_hash, expires_at)
+		values ('norole@example.test', 'N', $1, null, $2, 'h5', now() + interval '7 days')`, branch, staff)
+	expectCode(t, err, checkViolation, "an open invitation with no role")
+	_, err = pool.Exec(ctx, `update invitations set role_id = null where token_hash = 'h4'`)
+	expectCode(t, err, checkViolation, "clearing the role of an open invitation")
+	_, err = pool.Exec(ctx, `delete from roles where id = $1`, role)
+	var pg *pgconn.PgError
+	if !errors.As(err, &pg) || pg.Code != checkViolation || pg.ConstraintName != "invitations_open_has_role" {
+		t.Errorf("deleting the role of an open invitation: %v, want invitations_open_has_role", err)
+	}
+	mustExec(t, pool, `update invitations set revoked_at = now() where token_hash = 'h4'`)
+	mustExec(t, pool, `delete from roles where id = $1`, role)
+	var open int
+	if err := pool.QueryRow(ctx, `select count(*) from invitations where role_id is not null`).Scan(&open); err != nil || open != 0 {
+		t.Errorf("%d invitations still name the deleted role (%v)", open, err)
 	}
 }

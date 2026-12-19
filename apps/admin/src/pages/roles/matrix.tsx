@@ -21,29 +21,27 @@ type Props = {
   catalogue: PermissionResource[];
   selected: Set<string>;
   // The permissions the user holds themselves (`global_permissions`): only
-  // these can be added to a role. One the role has but the user does not hold
-  // can be taken away, and then cannot be put back.
+  // these can be added to a role or taken away from one.
   held: Set<string>;
   disabled: boolean;
   phone: boolean;
   onChange: (next: Set<string>) => void;
 };
 
-// A cell is locked while it is unchecked and not the user's to grant.
+// A cell is locked, checked or not, when the permission is not the user's own:
+// they can neither grant it nor take it away.
 function lockedIn(permission: string, props: Props): boolean {
-  return !props.held.has(permission) && !props.selected.has(permission);
+  return !props.held.has(permission);
 }
 
 export function hasLockedCell(
   catalogue: PermissionResource[],
-  selected: Set<string>,
   held: Set<string>,
 ): boolean {
   return catalogue.some((resource) =>
-    resource.actions.some((action) => {
-      const permission = permissionOf(resource.resource, action);
-      return !held.has(permission) && !selected.has(permission);
-    }),
+    resource.actions.some(
+      (action) => !held.has(permissionOf(resource.resource, action)),
+    ),
   );
 }
 

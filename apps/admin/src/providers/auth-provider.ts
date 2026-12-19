@@ -384,7 +384,15 @@ export const authProvider = {
     };
   },
 
-  async updatePassword({ password }: { password: string }) {
+  // The page passes the token it read from the link; the address no longer
+  // holds it by then (see `useLinkToken`).
+  async updatePassword({
+    password,
+    token: given,
+  }: {
+    password: string;
+    token?: string;
+  }) {
     // `field` tells the page where to show it: the link (`token`), the
     // password field (`new_password`) or a general alert.
     const failed = (message: string, field?: "token" | "new_password") => ({
@@ -392,7 +400,7 @@ export const authProvider = {
       error: { name: "Password reset failed", message },
       field,
     });
-    const token = currentQuery("token");
+    const token = given || currentQuery("token");
     if (!token) {
       return failed("This reset link is incomplete.", "token");
     }

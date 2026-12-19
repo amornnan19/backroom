@@ -2,6 +2,9 @@ package contract
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"net/http"
 	"net/url"
 	"strings"
@@ -28,6 +31,11 @@ type sentMail struct{ to, link string }
 type captureMailer struct{ sent chan sentMail }
 
 func (m captureMailer) SendPasswordReset(_ context.Context, to, link string) error {
+	m.sent <- sentMail{to, link}
+	return nil
+}
+
+func (m captureMailer) SendInvitation(_ context.Context, to, _, _, link string) error {
 	m.sent <- sentMail{to, link}
 	return nil
 }
@@ -131,7 +139,7 @@ func TestAuthResponsesMatchDocument(t *testing.T) {
 	authed := func(token, csrf string) map[string]string { return map[string]string{"X-CSRF-Token": csrf} }
 
 	// Wrong methods: the path answers 405 and lists what it does accept.
-	for _, p := range []string{"/login", "/logout", "/me", "/permissions", "/password", "/password/forgot", "/password/reset"} {
+	for _, p := range []string{"/login", "/logout", "/me", "/permissions", "/password", "/password/forgot", "/password/reset", "/invitations/lookup", "/invitations/accept"} {
 		x.do(call{method: "PUT", path: authBase + p, body: "{}", want: 405})
 	}
 
@@ -265,6 +273,65 @@ func TestAuthResponsesMatchDocument(t *testing.T) {
 			break
 		}
 	}
+
+	// invitations: the two public calls that carry the token in the body
+	invite := func(email string) string {
+		t.Helper()
+		raw := make([]byte, 32)
+		if _, err := rand.Read(raw); err != nil {
+			t.Fatal(err)
+		}
+		tok := base64.RawURLEncoding.EncodeToString(raw)
+		sum := sha256.Sum256([]byte(tok))
+		if _, err := pool.Exec(context.Background(), `insert into invitations (email, name, branch_id, role_id, invited_by, token_hash, expires_at)
+			values ($1, 'Invited Person', $2, $3, $4, $5, now() + interval '7 days')`, email, bkkBranch, cashierRoleID, ownerStaffID, sum[:]); err != nil {
+			t.Fatal(err)
+		}
+		return tok
+	}
+	first := invite("invitee1@backroom.test")
+	lookupPath, acceptPath := authBase+"/invitations/lookup", authBase+"/invitations/accept"
+	probeBody(lookupPath, map[string]any{"token": first}, "", "")
+	probeBody(acceptPath, map[string]any{"token": first, "password": newPass}, "", "")
+	x.do(call{method: "POST", path: lookupPath, body: map[string]any{"token": ""}, want: 422})
+	x.do(call{method: "POST", path: lookupPath, body: map[string]any{"token": strings.Repeat("A", 43)}, want: 404})
+	if found := x.do(call{method: "POST", path: lookupPath, body: map[string]any{"token": first}, want: 200}); found.data()["email"] != "invitee1@backroom.test" {
+		t.Errorf("lookup: %s", found.body)
+	}
+	x.do(call{method: "POST", path: acceptPath, body: map[string]any{"token": first}, want: 422, invalid: true})
+	x.do(call{method: "POST", path: acceptPath, body: map[string]any{"token": first, "password": "short"}, want: 422})
+	x.do(call{method: "POST", path: acceptPath, body: map[string]any{"token": strings.Repeat("A", 43), "password": newPass}, want: 404})
+	withSlotsHeld(func() {
+		x.do(call{method: "POST", path: acceptPath, body: map[string]any{"token": first, "password": newPass}, want: 503})
+	})
+	if res := x.do(call{method: "POST", path: acceptPath, body: map[string]any{"token": first, "password": newPass}, want: 204}); res.header.Get("Set-Cookie") != "" {
+		t.Error("accepting an invitation set a cookie")
+	}
+	x.do(call{method: "POST", path: acceptPath, body: map[string]any{"token": first, "password": newPass}, want: 404})
+	// A token that was valid when read and is not when the account is made: the
+	// branch is closed in between (here: before, since the cheap read does not
+	// look at the branch).
+	closed := invite("invitee2@backroom.test")
+	if _, err := pool.Exec(context.Background(), `update branches set is_active = false where id = $1`, bkkBranch); err != nil {
+		t.Fatal(err)
+	}
+	x.do(call{method: "POST", path: acceptPath, body: map[string]any{"token": closed, "password": newPass}, want: 409})
+	if _, err := pool.Exec(context.Background(), `update branches set is_active = true where id = $1`, bkkBranch); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; ; i++ {
+		if i > 30 {
+			t.Fatal("the invitation calls were never throttled")
+		}
+		res := x.do(call{method: "POST", path: lookupPath, body: map[string]any{"token": strings.Repeat("D", 42) + string(rune('a'+i%26))}, want: 0}.orStatus(404, 429))
+		if res.status == 429 {
+			if res.header.Get("Retry-After") == "" {
+				t.Error("429 without Retry-After")
+			}
+			break
+		}
+	}
+	x.do(call{method: "POST", path: acceptPath, body: map[string]any{"token": first, "password": newPass}, want: 429})
 
 	x.requireExercised([]string{"/healthz", "/readyz", "/api/v1/auth/"}, notExercised)
 }

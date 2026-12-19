@@ -6,7 +6,8 @@ info:
     The back office API. This document describes what the server serves today:
     the health endpoints, `/api/v1/auth`, `/api/v1/suppliers`, `/api/v1/categories`,
     `/api/v1/products`, `/api/v1/uploads`, `/api/v1/stock-levels`,
-    `/api/v1/roles` and `/api/v1/permissions`. It is checked against the code by
+    `/api/v1/roles`, `/api/v1/permissions`, `/api/v1/staff`,
+    `/api/v1/invitations` and `/api/v1/branches`. It is checked against the code by
     the tests in `internal/contract`; a route and its documentation land in the
     same change.
 
@@ -100,6 +101,12 @@ tags:
     description: On-hand and reserved stock per variant in the active branch (read-only).
   - name: Roles
     description: Roles, the permission catalogue and the role a staff member holds in a branch.
+  - name: Staff
+    description: The team. A staff row is made only by accepting an invitation.
+  - name: Invitations
+    description: Inviting a person by email, with a single-use link that expires.
+  - name: Branches
+    description: The branches, for the forms that pick one.
 paths:
   /healthz:
     get:
@@ -1777,9 +1784,10 @@ paths:
         A partial update: a field that is absent is unchanged. `version` is
         required and must be the one the client read; a stale one is 409
         `record was changed by someone else` and nothing is changed.
-        `permissions` is the whole new list. Removing a permission needs only
-        `roles:edit`; adding one the caller does not hold is 422 `contains a
-        permission you do not hold` on `permissions`, and nothing is changed.
+        `permissions` is the whole new list. Every permission it adds or
+        removes must be held by the caller (in any active branch), else 422
+        `contains a permission you do not hold` on `permissions`, and nothing
+        is changed.
         A change that would leave no active staff member holding both
         `roles:edit` and `staff:edit` is 422 `would leave nobody able to manage
         roles and staff` on `permissions`. The same rules as `createRole` apply
@@ -1831,7 +1839,12 @@ paths:
       summary: Delete a role
       description: |
         Takes no `version`. A role that any staff member holds is 409 `role is
-        assigned to staff` and stays.
+        assigned to staff` and stays; so does a role with an open (pending or
+        expired) invitation, 409 `role has an open invitation`. The caller must
+        hold every permission of the role (in any active branch), else 422
+        `contains a permission you do not hold` on `permissions`. A closed
+        invitation does not keep its role: the invitation then shows `role:
+        null`.
       tags: [Roles]
       security:
         - sessionCookie: []
@@ -1857,6 +1870,8 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed'
         '409':
           $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
   /api/v1/staff/{staffId}/branches/{branchId}:
@@ -1950,6 +1965,428 @@ paths:
           $ref: '#/components/responses/Validation'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/auth/invitations/lookup:
+    post:
+      operationId: lookupInvitation
+      x-permission: public
+      summary: See what an invitation token invites to
+      description: |
+        The token comes in the body, never in the path (the access log records
+        paths). An unknown, used, revoked or expired token, or one of the wrong
+        shape, is the same 404 `invitation is not valid`. Every request that
+        has a well-formed token counts against the address throttle (20 per 15
+        minutes, then 429 with `Retry-After`).
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationLookupRequest'
+      responses:
+        '200':
+          description: Who is invited, to which branch and role.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationLookupResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/v1/auth/invitations/accept:
+    post:
+      operationId: acceptInvitation
+      x-permission: public
+      summary: Create an account from an invitation
+      description: |
+        The only way a staff account is created. The token is checked first, with
+        the same 404 `invitation is not valid` as `lookupInvitation` and the same
+        throttle; then `name` (optional, defaults to the invited name) and the
+        password policy of `resetPassword` (422 on `password`; the invitation
+        stays pending). The account gets the invited role in the invited branch.
+        It does not sign anybody in. A token that was valid when read but is
+        not any more when the account is made (accepted at the same moment,
+        revoked, expired, its branch closed, the address taken) is 409
+        `invitation is no longer valid`. 503 `server busy` (with `Retry-After`)
+        when no password-hashing slot became free in time.
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationAcceptRequest'
+      responses:
+        '204':
+          description: The account was created.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/CacheControlNoStore'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/staff:
+    get:
+      operationId: listStaff
+      x-permission: staff:list
+      summary: List staff
+      description: |
+        Page mode (`page`, `per_page`, `sort`, `filters`) answers `{data,
+        total}`; the default order is `name`. `ids` (many mode) answers `{data}`
+        with exactly those members, ordered by id, and takes no other list
+        parameter. Sortable and filterable: `name`, `email`, `is_active`,
+        `created_at`, `updated_at`. Every member carries their assignments,
+        read for the whole page in one statement. Cursor mode is not offered.
+      tags: [Staff]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Filters'
+        - $ref: '#/components/parameters/Ids'
+      responses:
+        '200':
+          description: A page of staff with the total, or the members asked for by `ids`.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/StaffList'
+                  - $ref: '#/components/schemas/StaffMany'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '422':
+          $ref: '#/components/responses/Validation'
+  /api/v1/staff/{id}:
+    parameters:
+      - $ref: '#/components/parameters/StaffMemberId'
+    get:
+      operationId: getStaff
+      x-permission: staff:show
+      summary: Get one staff member
+      description: A malformed id is a 404 too, since no such record can exist.
+      tags: [Staff]
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The staff member.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+    patch:
+      operationId: updateStaff
+      x-permission: staff:edit
+      summary: Rename, deactivate or reactivate a staff member
+      description: |
+        A partial update with optimistic locking: `version` is required, an
+        absent field is left alone. `name` is 1 to 100 characters. Setting
+        `is_active` to `false` deactivates: in the same transaction every
+        session of the member is deleted and their open password-reset links
+        stop working, so they are signed out at once. It is refused with 422 on
+        `is_active`: `you cannot deactivate yourself`; `holds a permission you
+        do not hold` (also for reactivating: the member holds, over every
+        active branch, a permission the caller does not); `would leave nobody
+        able to manage roles and staff`. There is no create and no delete.
+      tags: [Staff]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffUpdate'
+      responses:
+        '200':
+          description: The staff member as stored.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+  /api/v1/branches:
+    get:
+      operationId: listBranches
+      x-permission: branches:list
+      summary: List branches
+      description: Every branch, inactive ones included, ordered by code.
+      tags: [Branches]
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: The branches.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BranchMany'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+  /api/v1/invitations:
+    get:
+      operationId: listInvitations
+      x-permission: staff:list
+      summary: List invitations
+      description: |
+        Page mode (`page`, `per_page`, `sort`, `filters`) answers `{data,
+        total}`; the default order is newest first (`-created_at`). `ids` (many
+        mode) answers `{data}` and takes no other list parameter. Filterable:
+        `email`, `status` (`pending`, `expired`, `accepted`, `revoked`),
+        `created_at`, `expires_at`; sortable: `email`, `created_at`,
+        `expires_at`. The token is never returned.
+      tags: [Invitations]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Filters'
+        - $ref: '#/components/parameters/Ids'
+      responses:
+        '200':
+          description: A page of invitations with the total, or the invitations asked for by `ids`.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/InvitationList'
+                  - $ref: '#/components/schemas/InvitationMany'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '422':
+          $ref: '#/components/responses/Validation'
+    post:
+      operationId: createInvitation
+      x-permission: staff:create
+      summary: Invite a person
+      description: |
+        Needs `staff:create` in the role the caller holds in `branch_id` (403
+        `forbidden` otherwise, also for an unknown or inactive branch). `email`
+        is trimmed and lower-cased, at most 254 characters, one `@` and a dot in
+        the domain; it is not looked up. `name` is 1 to 100 characters. 422:
+        `email` `already exists` (a staff member has it) or `already invited`
+        (an open invitation has it, pending or expired); `role_id` `does not
+        exist` or `grants a permission you do not hold` (the role grants
+        something the caller lacks in that branch). The link is mailed after the
+        invitation is stored, valid 7 days and single use; it is not returned.
+        Creating and resending count together: 20 per hour per inviter, then 429
+        with `Retry-After`.
+      tags: [Invitations]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationCreate'
+      responses:
+        '201':
+          description: The invitation as stored.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+  /api/v1/invitations/{id}:
+    parameters:
+      - $ref: '#/components/parameters/InvitationId'
+    delete:
+      operationId: revokeInvitation
+      x-permission: staff:create
+      summary: Revoke an invitation
+      description: |
+        Sets `revoked_at`; the link stops working. Only a pending or expired
+        invitation can be revoked, else 409 `invitation is no longer open`. 422
+        on `id`: `holds a permission you do not hold` (the invitation's role
+        grants something the caller lacks in its branch). 403 when the caller
+        does not hold `staff:create` in the invitation's branch, as for
+        `createInvitation`. A malformed id is a 404.
+      tags: [Invitations]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: The revoked invitation.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+  /api/v1/invitations/{id}/resend:
+    parameters:
+      - $ref: '#/components/parameters/InvitationId'
+    post:
+      operationId: resendInvitation
+      x-permission: staff:create
+      summary: Send an invitation again
+      description: |
+        Makes a new token (the old link stops working) and a new 7-day expiry,
+        and mails it. Only a pending or expired invitation, else 409 `invitation
+        is no longer open`; the same 403 and 422 on `id` as `revokeInvitation`; it counts
+        against the inviter's 20 per hour like `createInvitation` (429 with
+        `Retry-After`).
+      tags: [Invitations]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/CsrfToken'
+      responses:
+        '200':
+          description: The invitation, with its new expiry.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
 components:
   securitySchemes:
     sessionCookie:
@@ -2100,6 +2537,22 @@ components:
       in: path
       required: true
       description: The staff member's id (uuid, the 36-character form).
+      schema:
+        type: string
+        format: uuid
+    StaffMemberId:
+      name: id
+      in: path
+      required: true
+      description: The staff member's id (uuid, the 36-character form).
+      schema:
+        type: string
+        format: uuid
+    InvitationId:
+      name: id
+      in: path
+      required: true
+      description: The invitation's id (uuid, the 36-character form).
       schema:
         type: string
         format: uuid
@@ -3466,3 +3919,313 @@ components:
       properties:
         data:
           $ref: '#/components/schemas/Upload'
+    Branch:
+      type: object
+      additionalProperties: false
+      required: [id, code, name, is_active]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        name:
+          type: string
+        is_active:
+          type: boolean
+    BranchMany:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Branch'
+    StaffAssignment:
+      type: object
+      additionalProperties: false
+      required: [branch, role, version, editable, reason]
+      properties:
+        editable:
+          type: boolean
+          description: |
+            Whether the caller may change this assignment: they hold `staff:edit`
+            in the branch, hold every permission of the member's role there, and
+            it is not their own. The server enforces the rules either way.
+        reason:
+          type: string
+          nullable: true
+          enum: [not_in_branch, holds_more, self]
+          description: |
+            Why `editable` is false, else null. `not_in_branch`: the caller
+            cannot manage staff in the branch. `holds_more`: the member holds a
+            permission the caller does not hold there. `self`: the caller's own
+            assignment.
+        branch:
+          $ref: '#/components/schemas/Branch'
+        role:
+          type: object
+          additionalProperties: false
+          required: [id, name]
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+          description: The version of the assignment.
+    StaffMember:
+      type: object
+      additionalProperties: false
+      required: [id, name, email, is_active, locale, branches, version, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+        is_active:
+          type: boolean
+        locale:
+          type: string
+          enum: [th, en]
+        branches:
+          type: array
+          description: One entry per assignment, by branch code. No password and no session data, ever.
+          items:
+            $ref: '#/components/schemas/StaffAssignment'
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    StaffResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/StaffMember'
+    StaffList:
+      description: Page mode.
+      type: object
+      additionalProperties: false
+      required: [data, total]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/StaffMember'
+        total:
+          type: integer
+          minimum: 0
+    StaffMany:
+      description: Many mode (`ids`).
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/StaffMember'
+    StaffUpdate:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        is_active:
+          type: boolean
+    Invitation:
+      type: object
+      additionalProperties: false
+      required: [id, email, name, branch, role, status, invited_by, expires_at, accepted_at, revoked_at, version, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        name:
+          type: string
+        branch:
+          type: object
+          additionalProperties: false
+          required: [id, code, name]
+          properties:
+            id:
+              type: string
+              format: uuid
+            code:
+              type: string
+            name:
+              type: string
+        role:
+          type: object
+          nullable: true
+          description: Null for a closed invitation whose role has been deleted.
+          additionalProperties: false
+          required: [id, name]
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+        status:
+          type: string
+          enum: [pending, expired, accepted, revoked]
+          description: Derived. `expired` is a pending invitation whose `expires_at` has passed.
+        invited_by:
+          type: object
+          additionalProperties: false
+          required: [id, name]
+          properties:
+            id:
+              type: string
+              format: uuid
+            name:
+              type: string
+        expires_at:
+          type: string
+          format: date-time
+        accepted_at:
+          type: string
+          format: date-time
+          nullable: true
+        revoked_at:
+          type: string
+          format: date-time
+          nullable: true
+        version:
+          type: integer
+          format: int32
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+    InvitationResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/Invitation'
+    InvitationList:
+      description: Page mode.
+      type: object
+      additionalProperties: false
+      required: [data, total]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Invitation'
+        total:
+          type: integer
+          minimum: 0
+    InvitationMany:
+      description: Many mode (`ids`).
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Invitation'
+    InvitationCreate:
+      type: object
+      additionalProperties: false
+      required: [email, name, branch_id, role_id]
+      properties:
+        email:
+          type: string
+          description: Trimmed and lower-cased; at most 254 characters.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        branch_id:
+          type: string
+          format: uuid
+        role_id:
+          type: string
+          format: uuid
+    InvitationLookupRequest:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token:
+          type: string
+          description: The token from the invitation link.
+    InvitationLookupResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [email, name, branch, role, expires_at]
+          properties:
+            email:
+              type: string
+            name:
+              type: string
+            branch:
+              type: object
+              additionalProperties: false
+              required: [code, name]
+              properties:
+                code:
+                  type: string
+                name:
+                  type: string
+            role:
+              type: object
+              additionalProperties: false
+              required: [name]
+              properties:
+                name:
+                  type: string
+            expires_at:
+              type: string
+              format: date-time
+    InvitationAcceptRequest:
+      type: object
+      additionalProperties: false
+      required: [token, password]
+      properties:
+        token:
+          type: string
+          description: The token from the invitation link.
+        password:
+          type: string
+          description: The same policy as `new_password` of `resetPassword`.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Absent means the name the invitation carries.

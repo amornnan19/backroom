@@ -38,7 +38,7 @@ logged or returned.
 | `COOKIE_SECURE` | `true` | `true` or `false`; `false` is refused when `APP_ENV=production` |
 | `TRUST_PROXY` | `false` | `true` or `false`; read the client address and scheme from `X-Forwarded-For` and `X-Forwarded-Proto` (see Authentication) |
 | `ALLOWED_ORIGINS` | empty | comma-separated origins (`https://admin.example.com`) accepted by the origin check besides the request's own |
-| `PUBLIC_URL` | `http://localhost:5173` | http(s) address of the admin SPA, used in reset links |
+| `PUBLIC_URL` | `http://127.0.0.1:5173` | http(s) address of the admin SPA, used in reset links |
 | `MAILER` | `none` | `none` or `log`; `log` is refused when `APP_ENV=production` |
 | `UPLOAD_DIR` | `var/uploads` | directory the uploaded images are stored in, relative to the working directory; required when `APP_ENV=production`. Created with mode 0750 at start-up, which fails when it cannot be created or written to |
 
@@ -215,10 +215,26 @@ request and cached nowhere, so a changed role takes effect on the next one.
   hold only these strings; the seed's roles are checked against it.
 - **No escalation.** A request that adds a permission to a role (all of them on
   create) must add only ones the caller holds themselves, read in the same
-  transaction; otherwise 422 on `permissions`. Removing needs only `roles:edit`.
+  transaction, and so must one it removes; otherwise 422 on `permissions`
+  (without that a caller could strip a colleague's role and then demote them).
+  Deleting a role removes all its permissions, so the caller must hold every
+  one (the same 422).
   Assigning a role (`PUT /staff/{staffId}/branches/{branchId}`) needs every
   permission of the role in the caller's own role in that branch. Nobody
   changes or removes their own assignment.
+- **Nobody changes someone who holds more than they do.** What the target
+  holds, in the scope of the change, must all be held by the caller there, else
+  422 `holds a permission you do not hold` (on `role_id`, `is_active` or, for an
+  invitation, `id`). Replacing or removing an assignment in branch B compares
+  the target's current role in B with the caller's role in B; deactivating or
+  reactivating (`PATCH /staff/{id}`) compares the any-branch unions; resending
+  or revoking an invitation compares its role with the caller's role in its
+  branch, and needs `staff:create` there, as creating one does (403
+  otherwise). The helper is `roles.Holds`. Each assignment in `GET /staff` and
+  `GET /staff/{id}` says whether the caller may change it (`editable`, with a
+  `reason`: `not_in_branch`, `holds_more` or `self`), from one extra statement
+  for the caller's per-branch permissions; the write routes enforce the rules
+  either way.
 - **Nobody locked out.** A role update or an assignment change that would leave
   no active staff member (active branch) holding both `roles:edit` and
   `staff:edit` is refused with 422. Every such write takes the advisory lock
@@ -337,7 +353,11 @@ transaction before the password is checked, so parallel guesses cannot all pass
 the check; a success deletes the account key and gives the address key its
 attempt back, and with it the lock that attempt itself caused (it never clears
 the failures of that address). `reset:<address>` (every reset request that passes the format checks) allows 20,
-like the other address keys. Rows whose window and lock are over are deleted by
+like the other address keys. `invitation:<address>` (the public invitation calls
+`lookup` and `accept`, whatever the token, once its shape is right) allows 20,
+and `inviter:<staff id>` counts the invitations a staff member sends (create and
+resend): 20 in an hour, then locked for the hour (`ThrottleInviter`). The
+ticker keeps an `inviter:` row for an hour, not the usual 15 minutes. Rows whose window and lock are over are deleted by
 a ticker in the handler every 5 minutes (started by `auth.New`, stopped by
 `Close`), at most 500 per run, skipping rows another attempt holds, best
 effort: an error is logged and the next run tries again. No request waits for it.
@@ -353,11 +373,50 @@ limit and the short lock bound it.
 
 ### Mail
 
-`internal/mailer` has one method, `SendPasswordReset(ctx, to, link)`. `none`
-(default) logs a warning that mail is not configured, without the link; `log`
-logs the link at info level for development only. A mailer error is logged and
-does not change the 204. Real delivery is a later issue. The link is
-`<PUBLIC_URL>/reset-password?token=<token>`.
+`internal/mailer` has two methods, `SendPasswordReset(ctx, to, link)` and
+`SendInvitation(ctx, to, inviteeName, branchName, link)`. `none` (default) logs a
+warning that mail is not configured, without the link; `log` logs the link at
+info level for development only (neither logs the address or the names). A
+mailer error is logged and does not change the answer: the reset still answers
+204, and an invitation stays and can be resent. Real delivery is a later issue.
+The links are `<PUBLIC_URL>/reset-password?token=<token>` and
+`<PUBLIC_URL>/accept-invitation?token=<token>`.
+
+### Staff and invitations (`internal/staff`, `internal/invitations`, `internal/auth`)
+
+`GET /staff`, `GET /staff/{id}` and `PATCH /staff/{id}` (`name`, `is_active`,
+versioned) serve the team; `GET /branches` lists every branch for the forms. There
+is no route that creates or deletes a staff member: a staff row is made only by
+accepting an invitation (`auth/invitations.go`), and the contract test
+`TestOnlyAcceptingAnInvitationCreatesStaff` checks that nothing else inserts into
+`staff` and that the public routes are the documented ones. A page of the list
+reads its assignments in one statement (`ListStaffAssignments`). Deactivating
+(`is_active: false`) runs under the roles advisory lock and, in one transaction,
+updates the row, deletes the member's sessions, marks their open reset links used
+and checks that somebody can still manage roles and staff; nobody deactivates
+themselves. Session creation re-reads the staff row `for share`, so a sign-in
+racing a deactivation either sees `is_active = false` or has its session deleted.
+Deactivating also revokes the open invitations that member sent.
+
+An invitation (`POST /invitations`, `staff:create` in the branch it is for) is
+not a staff row. Its token is 32 random bytes in base64url (`auth.NewInvitationToken`),
+only its SHA-256 is stored, it is valid 7 days and single use, and it is never
+returned by an authenticated endpoint, never logged and never in a path: both
+public calls (`POST /auth/invitations/lookup` and `/accept`) take it in the JSON
+body. They follow `resetPassword`'s order: shape, throttle, a cheap read of the
+token (no hash), the password policy, the Argon2 hash outside any transaction,
+then one transaction that locks the invitation, re-checks it (409 `invitation is
+no longer valid` if it is not pending, its branch is closed or the address was
+taken meanwhile) and inserts the staff row and the assignment; the final mark
+carries `token_hash`, so an accept is bound to the token it read (a resend that
+commits meanwhile makes it a 409, and the new token still works). Accepting signs
+nobody in. An unknown, used, revoked or expired token is one 404 `invitation is
+not valid`. An invitation's status (`pending`, `expired`, `accepted`, `revoked`)
+is derived, never stored; the list can filter on it. A closed (accepted or
+revoked) invitation does not pin its role: `invitations.role_id` is cleared when
+the role is deleted and the response shows `role: null`. An open one (pending, or
+expired and still resendable) does, by the CHECK `invitations_open_has_role`:
+deleting its role is 409 `role has an open invitation`.
 
 ### Logging
 

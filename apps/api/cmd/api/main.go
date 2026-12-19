@@ -21,10 +21,12 @@ import (
 	"github.com/amornnan19/backroom/apps/api/internal/database"
 	"github.com/amornnan19/backroom/apps/api/internal/httpserver"
 	"github.com/amornnan19/backroom/apps/api/internal/httpx"
+	"github.com/amornnan19/backroom/apps/api/internal/invitations"
 	"github.com/amornnan19/backroom/apps/api/internal/logging"
 	"github.com/amornnan19/backroom/apps/api/internal/mailer"
 	"github.com/amornnan19/backroom/apps/api/internal/products"
 	"github.com/amornnan19/backroom/apps/api/internal/roles"
+	"github.com/amornnan19/backroom/apps/api/internal/staff"
 	"github.com/amornnan19/backroom/apps/api/internal/stock"
 	"github.com/amornnan19/backroom/apps/api/internal/suppliers"
 	"github.com/amornnan19/backroom/apps/api/internal/tenant"
@@ -118,7 +120,8 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, h hooks) (e
 
 	baseCtx, cancelBase := context.WithCancel(context.Background())
 	defer cancelBase()
-	authn := auth.New(pool, log, mailer.New(cfg.Mailer, log), auth.Options{
+	mail := mailer.New(cfg.Mailer, log)
+	authn := auth.New(pool, log, mail, auth.Options{
 		CookieSecure: cfg.CookieSecure,
 		TrustProxy:   cfg.TrustProxy,
 		PublicURL:    cfg.PublicURL,
@@ -137,6 +140,8 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, h hooks) (e
 	productRoutes := products.New(pool, log)
 	stockRoutes := stock.New(pool, log)
 	roleRoutes := roles.New(pool, log)
+	staffRoutes := staff.New(pool, log)
+	invitationRoutes := invitations.New(pool, log, authn, mail, cfg.PublicURL)
 	guard := access.New(pool, log, authn, tenant.New(pool, log))
 	srv, _ := httpserver.Build(cfg, log, pool, func(r *httpx.Router) {
 		authn.Register(r)
@@ -147,6 +152,8 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, h hooks) (e
 		uploadRoutes.Register(r)
 		stockRoutes.Register(r)
 		roleRoutes.Register(r)
+		staffRoutes.Register(r)
+		invitationRoutes.Register(r)
 	})
 	srv.BaseContext = func(net.Listener) context.Context { return baseCtx }
 	if h.wrap != nil {

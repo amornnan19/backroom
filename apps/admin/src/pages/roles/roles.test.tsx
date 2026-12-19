@@ -190,6 +190,64 @@ describe("roles", () => {
       ).toHaveLength(1);
     });
 
+    it("says Locked in place of Delete for a role that grants a permission the user does not hold", async () => {
+      api.state.held = allPermissions.filter((p) => p !== "stock:show");
+      renderAt("/b/BKK/roles");
+      await screen.findByText("Stocker");
+
+      const row = screen.getByText("Stocker").closest("tr")!;
+      await waitFor(() =>
+        expect(within(row).getByText("Locked")).toBeInTheDocument(),
+      );
+      expect(
+        within(row).queryByRole("button", { name: "Delete Stocker" }),
+      ).toBeNull();
+      expect(
+        within(row).getByRole("button", { name: "Edit Stocker" }),
+      ).toBeEnabled();
+    });
+
+    it("says Locked inside a disabled Delete on a phone", async () => {
+      window.innerWidth = 390;
+      api.state.held = allPermissions.filter((p) => p !== "stock:show");
+      renderAt("/b/BKK/roles");
+      await screen.findByText("Stocker");
+
+      const card = screen.getByText("Stocker").closest("li")!;
+      await waitFor(() =>
+        expect(
+          within(card).getByRole("button", { name: "Delete Stocker" }),
+        ).toBeDisabled(),
+      );
+      expect(
+        within(card).getByRole("button", { name: "Delete Stocker" }),
+      ).toHaveTextContent("Locked: you do not hold all its permissions");
+    });
+
+    it("says in the list when a role has an open invitation or grants more than the user holds", async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      api.state.openInvitationRoles.push(role.stocker);
+      renderAt("/b/BKK/roles");
+      await screen.findByText("Stocker");
+
+      fireEvent.click(screen.getByRole("button", { name: "Delete Stocker" }));
+      await screen.findByRole("button", { name: "Undo deleting Stocker" });
+      await advance(6000);
+      await screen.findByText(
+        "“Stocker” has an open invitation and cannot be deleted.",
+      );
+
+      // A page that was loaded before the user lost a permission.
+      api.state.openInvitationRoles.length = 0;
+      api.state.held = allPermissions.filter((p) => p !== "stock:show");
+      fireEvent.click(screen.getByRole("button", { name: "Delete Stocker" }));
+      await screen.findByRole("button", { name: "Undo deleting Stocker" });
+      await advance(6000);
+      await screen.findByText(
+        "“Stocker” grants a permission you do not hold, so you cannot delete it.",
+      );
+    });
+
     it("says in the list, not only in a notification, when deleting is forbidden", async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
       api.on(`DELETE /api/v1/roles/${role.stocker}`, () =>
@@ -358,7 +416,7 @@ describe("roles", () => {
       expect(all().indeterminate).toBe(true);
     });
 
-    it("locks what the user does not hold: unchecked cells cannot be granted", async () => {
+    it("locks what the user does not hold: unchecked cells cannot be granted or checked ones taken away", async () => {
       api.state.held = allPermissions.filter((p) => !p.startsWith("orders:"));
       await openEdit(role.stocker, "Stocker");
 
@@ -371,7 +429,7 @@ describe("roles", () => {
         .closest("tr")!;
       expect(within(row).getAllByText("Locked")).toHaveLength(5);
       const legend = screen.getByText(
-        "Locked permissions are ones you do not hold yourself, so you cannot grant them.",
+        "Locked permissions are ones you do not hold yourself, so you cannot change them.",
       );
       expect(legend).toBeInTheDocument();
       expect(box("Orders: List")).toHaveAccessibleDescription(
@@ -379,17 +437,32 @@ describe("roles", () => {
       );
     });
 
-    it("lets a permission the user does not hold be taken away, and then locks it", async () => {
+    it("locks a permission the user does not hold even when the role has it: it cannot be taken away", async () => {
       api.state.held = allPermissions.filter((p) => p !== "stock:show");
       await openEdit(role.stocker, "Stocker");
 
       expect(checked("Stock: Show")).toBe(true);
-      expect(box("Stock: Show")).toBeEnabled();
-      fireEvent.click(box("Stock: Show"));
-      expect(checked("Stock: Show")).toBe(false);
       expect(box("Stock: Show")).toBeDisabled();
+      expect(box("Stock: Show")).toHaveAccessibleDescription(
+        /Locked permissions are ones you do not hold yourself/,
+      );
       fireEvent.click(box("Stock: Show")); // a click on a locked cell does nothing
-      expect(checked("Stock: Show")).toBe(false);
+      expect(checked("Stock: Show")).toBe(true);
+      expect(box("Stock: List")).toBeEnabled();
+    });
+
+    it("does not let All change what is locked, in either direction", async () => {
+      api.state.held = allPermissions.filter((p) => p !== "stock:show");
+      await openEdit(role.stocker, "Stocker");
+
+      fireEvent.click(box("Stock: All")); // turns on what the user may grant
+      expect(checked("Stock: List")).toBe(true);
+      expect(checked("Stock: Adjust")).toBe(true);
+      expect(checked("Stock: Show")).toBe(true);
+      fireEvent.click(box("Stock: All")); // turns off what the user may take away
+      expect(checked("Stock: List")).toBe(false);
+      expect(checked("Stock: Adjust")).toBe(false);
+      expect(checked("Stock: Show")).toBe(true);
     });
 
     it("does not let All grant what is locked", async () => {

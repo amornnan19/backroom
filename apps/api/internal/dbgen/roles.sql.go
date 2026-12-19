@@ -74,6 +74,26 @@ func (q *Queries) DeleteStaffBranch(ctx context.Context, arg DeleteStaffBranchPa
 	return result.RowsAffected(), nil
 }
 
+const getAssignmentPermissions = `-- name: GetAssignmentPermissions :one
+select r.permissions
+from staff_branches sb
+join roles r on r.id = sb.role_id
+where sb.staff_id = $1 and sb.branch_id = $2
+`
+
+type GetAssignmentPermissionsParams struct {
+	StaffID  uuid.UUID
+	BranchID uuid.UUID
+}
+
+// What the role of a staff member in a branch grants. No row: no assignment.
+func (q *Queries) GetAssignmentPermissions(ctx context.Context, arg GetAssignmentPermissionsParams) ([]string, error) {
+	row := q.db.QueryRow(ctx, getAssignmentPermissions, arg.StaffID, arg.BranchID)
+	var permissions []string
+	err := row.Scan(&permissions)
+	return permissions, err
+}
+
 const getRole = `-- name: GetRole :one
 select r.id, r.created_at, r.updated_at, r.version, r.name, r.permissions,
        (select count(distinct sb.staff_id) from staff_branches sb where sb.role_id = r.id)::integer as staff_count

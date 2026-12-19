@@ -501,6 +501,25 @@ describe("App", () => {
       });
     });
 
+    it("removes the token from the address once it has been read", async () => {
+      renderAt("/reset-password?token=abc123");
+      await screen.findByRole("button", { name: "Change password" });
+
+      expect(window.location.href).not.toContain("abc123");
+      expect(window.location.pathname + window.location.search).toBe(
+        "/reset-password",
+      );
+      // The form still works from the token in memory.
+      await type("New password", "a new long password");
+      await type("Confirm new password", "a new long password");
+      submit("Change password");
+      await screen.findByRole("button", { name: "Sign in" });
+      expect(api.called("POST /api/v1/auth/password/reset")[0]!.body).toEqual({
+        token: "abc123",
+        new_password: "a new long password",
+      });
+    });
+
     it("catches a mismatched confirmation before asking the server", async () => {
       renderAt("/reset-password?token=abc123");
       await screen.findByRole("button", { name: "Change password" });

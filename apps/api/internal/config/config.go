@@ -114,7 +114,7 @@ func Load(getenv func(string) string) (Config, error) {
 		cfg.AllowedOrigins = append(cfg.AllowedOrigins, norm)
 	}
 
-	cfg.PublicURL = "http://localhost:5173"
+	cfg.PublicURL = "http://127.0.0.1:5173"
 	if v := getenv("PUBLIC_URL"); v != "" {
 		if norm, ok := normalizePublicURL(v); ok {
 			cfg.PublicURL = norm

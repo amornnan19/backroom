@@ -79,6 +79,7 @@ and `purchase_orders` also carry a human-readable number (below).
 | `staff` | email (unique), name, password_hash, is_active, locale | Admin users |
 | `roles` | name (unique, ignoring case), permissions (list of `resource:action`) | |
 | `staff_branches` | staff_id, branch_id, role_id | Role is per branch |
+| `invitations` | email (lower case), name, branch_id, role_id, invited_by, token_hash, expires_at, accepted_at, revoked_at, accepted_staff_id | An invitation is not a staff row: the person becomes one only by accepting it. One open invitation per address. Only the SHA-256 of the token is stored. Its status is derived: accepted, revoked, expired (`expires_at` has passed) or pending |
 | `categories` | name, parent_id (nullable), position | Tree, max depth 4 (a root is depth 1). `position` is the 0-based index among siblings, kept contiguous by the API |
 | `products` | sku (unique), name, category_id, status (draft, active, archived), price, cost_price, image_upload_id | Global across branches |
 | `product_variants` | product_id, sku (unique), name, price_delta | Edited inside the product form |
@@ -214,7 +215,7 @@ an `X-CSRF-Token` header whose value is returned by `GET /auth/me`.
 | `logout` | `POST /auth/logout` |
 | `check`, `getIdentity` | `GET /auth/me` |
 | `getPermissions` | `GET /auth/permissions` (for the active tenant) |
-| `register` | `POST /auth/invitations/{token}/accept` (invite-only; no open sign-up) |
+| `register` | `POST /auth/invitations/lookup` and `POST /auth/invitations/accept` (invite-only; no open sign-up; the token is in the JSON body, because the access log records paths) |
 | `forgotPassword` | `POST /auth/password/forgot` (always 204) |
 | `updatePassword` | `POST /auth/password/reset` (token) and `POST /auth/password` (signed in) |
 | `updateIdentity` | `PATCH /auth/me` (name, locale, avatar) |
@@ -229,9 +230,25 @@ request's own origin or listed in `ALLOWED_ORIGINS`, otherwise 403. A missing
 `Origin` is allowed. There is no CORS: the admin SPA is served from the same
 origin as the API (a dev proxy locally, a reverse proxy in production).
 
-Password reset mail goes through a `Mailer` interface. Real delivery is a later
+An invitation (`POST /invitations`, `staff:create` in the branch it is for) mails a
+link `<PUBLIC_URL>/accept-invitation?token=<token>`: 32 random bytes in base64url,
+valid 7 days, single use, never returned by an authenticated endpoint and never
+logged. `lookup` shows who is invited where and `accept` creates the staff row
+and the assignment; an unknown, used, revoked or expired token is one 404, both
+calls are throttled per address with the numbers of `forgot`, and the password
+follows the reset policy and is hashed only after the token has been checked.
+Accepting does not sign anybody in: the person goes to the login page. Sending
+(create and resend) is limited to 20 an hour per inviter. This is the only way a
+staff row is created over HTTP. The admin removes the token from the page address
+as soon as it has read it, on the accept and the reset-password pages, and its
+`index.html` sets `<meta name="referrer" content="strict-origin">`, so the token
+is not left in the history and never travels in a `Referer` header. A closed
+invitation does not pin its role (deleting the role clears `role_id`); an open
+one does (deleting the role is 409).
+
+Password reset and invitation mail goes through a `Mailer` interface. Real delivery is a later
 issue; until then `MAILER=none` (default) logs that mail is not configured and
-`MAILER=log` logs the reset link for development, and is refused in production.
+`MAILER=log` logs the reset or invitation link for development, and is refused in production.
 
 ### 5.6 Multi-tenancy
 
@@ -306,7 +323,20 @@ does not hold, and no change may leave nobody with both `roles:edit` and
 `staff:edit`. Roles are managed with `GET/POST /roles`, `GET/PATCH/DELETE
 /roles/{id}` and assigned per branch with `PUT/DELETE
 /staff/{staffId}/branches/{branchId}` (`staff:edit` in that branch).
-Field-level rules are applied by the API too:
+Nobody changes someone who holds more than they do: replacing or removing an
+assignment needs the caller's role in that branch to hold everything the
+target's current role there grants; deactivating or reactivating a staff member
+(`PATCH /staff/{id}`, `is_active`) needs the caller's any-branch permissions to
+hold everything the target holds; resending or revoking an invitation needs the
+caller's role in its branch to hold everything its role grants. Each is a 422
+`holds a permission you do not hold`. Nobody deactivates themselves. Nobody
+adds or removes a permission they do not hold, either: a role update needs
+every permission it adds or removes in the caller's any-branch union, and
+deleting a role needs all of its permissions. Resending or revoking an
+invitation also needs `staff:create` in its branch (403 otherwise). A
+deactivation closes the open invitations the member sent. A
+deactivation deletes the member's sessions and their open reset links in the
+same transaction. Field-level rules are applied by the API too:
 without `products:view_cost` (held in any active branch), `cost_price` is
 absent (the key is not there, not `null` or `0`) from every response that
 carries a product, cannot be filtered or sorted on (422, like an unknown

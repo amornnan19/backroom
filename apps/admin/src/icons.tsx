@@ -89,3 +89,7 @@ export const categoryIcon = <Icon path={folderTreePath} outline />;
 export const productIcon = <Icon path={tagPath} outline />;
 export const stockIcon = <Icon path={boxesPath} outline />;
 export const roleIcon = <Icon path={shieldPath} outline />;
+// Two heads: the staff.
+export const peoplePath =
+  "M5.75 7.25a2.25 2.25 0 1 0 0-4.5 2.25 2.25 0 0 0 0 4.5ZM1.5 13.25c0-2.1 1.9-3.5 4.25-3.5s4.25 1.4 4.25 3.5M10.5 3a2.25 2.25 0 0 1 0 4.25M11.5 9.9c1.7.35 3 1.5 3 3.35";
+export const staffIcon = <Icon path={peoplePath} outline />;

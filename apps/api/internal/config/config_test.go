@@ -19,7 +19,7 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Env != "development" || cfg.HTTPAddr != ":8080" || cfg.LogLevel != slog.LevelInfo ||
 		cfg.ShutdownTimeout != 15*time.Second || cfg.DatabaseURL != "postgres://u:p@h/db" ||
 		!cfg.CookieSecure || cfg.TrustProxy || len(cfg.AllowedOrigins) != 0 ||
-		cfg.PublicURL != "http://localhost:5173" || cfg.Mailer != "none" || cfg.UploadDir != "var/uploads" {
+		cfg.PublicURL != "http://127.0.0.1:5173" || cfg.Mailer != "none" || cfg.UploadDir != "var/uploads" {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 }

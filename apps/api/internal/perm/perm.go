@@ -48,6 +48,12 @@ const (
 	StaffEdit = "staff:edit"
 )
 
+// Permissions the invitation routes name.
+const (
+	StaffList   = "staff:list"
+	StaffCreate = "staff:create"
+)
+
 // Catalogue returns the resources in display order. The result is a copy.
 func Catalogue() []Resource {
 	out := make([]Resource, len(catalogue))

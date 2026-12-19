@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/amornnan19/backroom/apps/api/internal/dbgen"
@@ -20,26 +21,69 @@ const (
 	accountLimit = 5  // failures per account key
 	addressLimit = 20 // failures per address key
 
+	// The invitations a staff member may send (create and resend) per hour.
+	inviterLimit  = 20
+	inviterWindow = time.Hour
+
 	forgotAccountLimit = 3  // reset requests per submitted email
 	resetLimit         = 20 // reset requests per address
 )
 
-// rule is one counter an attempt is charged to.
+// rule is one counter an attempt is charged to. window is how long its
+// failures are counted, and the time its key stays locked once the limit is
+// reached; zero means throttleWindow and throttleLock.
 type rule struct {
-	key   string
-	limit int
+	key    string
+	limit  int
+	window time.Duration
 }
 
-func accountKey(email string) rule { return rule{"acct:" + email, accountLimit} }
-func addressKey(addr string) rule  { return rule{"ip:" + throttleAddr(addr), addressLimit} }
-func forgotKey(addr string) rule   { return rule{"forgot:" + throttleAddr(addr), addressLimit} }
+func (ru rule) windowLength() time.Duration {
+	if ru.window > 0 {
+		return ru.window
+	}
+	return throttleWindow
+}
+
+func (ru rule) lockLength() time.Duration {
+	if ru.window > 0 {
+		return ru.window
+	}
+	return throttleLock
+}
+
+func accountKey(email string) rule { return rule{key: "acct:" + email, limit: accountLimit} }
+func addressKey(addr string) rule  { return rule{key: "ip:" + throttleAddr(addr), limit: addressLimit} }
+func forgotKey(addr string) rule {
+	return rule{key: "forgot:" + throttleAddr(addr), limit: addressLimit}
+}
 
 // resetKey limits every password reset request per address, whatever the token.
-func resetKey(addr string) rule { return rule{"reset:" + throttleAddr(addr), resetLimit} }
+func resetKey(addr string) rule { return rule{key: "reset:" + throttleAddr(addr), limit: resetLimit} }
 
 // forgotAccountKey limits reset requests per submitted email, whether or not
 // the account exists, so it cannot be used to find out which emails exist.
-func forgotAccountKey(email string) rule { return rule{"forgot-acct:" + email, forgotAccountLimit} }
+func forgotAccountKey(email string) rule {
+	return rule{key: "forgot-acct:" + email, limit: forgotAccountLimit}
+}
+
+// invitationKey limits the public invitation calls (lookup and accept) per
+// address, with the numbers of the password reset requests.
+func invitationKey(addr string) rule {
+	return rule{key: "invitation:" + throttleAddr(addr), limit: addressLimit}
+}
+
+// inviterKeyPrefix marks the keys ThrottleInviter makes. Their window is
+// longer than the default, so the cleanup keeps them (see
+// DeleteStaleThrottleRows).
+const inviterKeyPrefix = "inviter:"
+
+// ThrottleInviter charges one invitation (a new one or a resend) to the staff
+// member sending it, before the work is done: past inviterLimit in an hour it
+// answers 429 with Retry-After, and the key stays locked for the hour.
+func (h *Handler) ThrottleInviter(r *http.Request, staff uuid.UUID) error {
+	return h.reserve(r, time.Now(), rule{key: inviterKeyPrefix + staff.String(), limit: inviterLimit, window: inviterWindow})
+}
 
 // throttleAddr is the address a throttle key is made from: IPv4 per address,
 // IPv6 per /64, because one subscriber usually holds a whole /64 and could
@@ -80,10 +124,7 @@ func (h *Handler) reserve(r *http.Request, now time.Time, rules ...rule) error {
 		rows := make([]dbgen.LoginThrottle, len(rules))
 		var wait time.Duration
 		for i, ru := range rules {
-			if err := q.EnsureThrottleRow(r.Context(), dbgen.EnsureThrottleRowParams{Key: ru.key, WindowStartedAt: now}); err != nil {
-				return err
-			}
-			row, err := q.LockThrottleRow(r.Context(), ru.key)
+			row, err := q.ReserveThrottleRow(r.Context(), dbgen.ReserveThrottleRowParams{Key: ru.key, WindowStartedAt: now})
 			if err != nil {
 				return err
 			}
@@ -98,14 +139,14 @@ func (h *Handler) reserve(r *http.Request, now time.Time, rules ...rule) error {
 		for i, ru := range rules {
 			row := rows[i]
 			failures, started := int(row.Failures), row.WindowStartedAt
-			if !now.Before(started.Add(throttleWindow)) || row.LockedUntil.Valid {
+			if !now.Before(started.Add(ru.windowLength())) || row.LockedUntil.Valid {
 				// The window is over, or the lock has run out (it was ruled out above).
 				failures, started = 0, now
 			}
 			failures++
 			var locked pgtype.Timestamptz
 			if failures >= ru.limit {
-				locked = pgtype.Timestamptz{Time: now.Add(throttleLock), Valid: true}
+				locked = pgtype.Timestamptz{Time: now.Add(ru.lockLength()), Valid: true}
 			}
 			if err := q.SaveThrottleRow(r.Context(), dbgen.SaveThrottleRowParams{
 				Key: ru.key, Failures: int32(failures), WindowStartedAt: started, LockedUntil: locked,
@@ -165,6 +206,7 @@ func (h *Handler) cleanup(now time.Time) {
 	err := dbgen.New(h.pool).DeleteStaleThrottleRows(ctx, dbgen.DeleteStaleThrottleRowsParams{
 		WindowStartedAt: now.Add(-throttleWindow),
 		LockedUntil:     pgtype.Timestamptz{Time: now, Valid: true},
+		InviteHorizon:   now.Add(-inviterWindow),
 	})
 	if err != nil && h.ctx.Err() == nil {
 		h.log.Warn("throttle cleanup failed")

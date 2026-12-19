@@ -776,7 +776,12 @@ export interface paths {
         /**
          * Delete a role
          * @description Takes no `version`. A role that any staff member holds is 409 `role is
-         *     assigned to staff` and stays.
+         *     assigned to staff` and stays; so does a role with an open (pending or
+         *     expired) invitation, 409 `role has an open invitation`. The caller must
+         *     hold every permission of the role (in any active branch), else 422
+         *     `contains a permission you do not hold` on `permissions`. A closed
+         *     invitation does not keep its role: the invitation then shows `role:
+         *     null`.
          */
         delete: operations["deleteRole"];
         options?: never;
@@ -786,9 +791,10 @@ export interface paths {
          * @description A partial update: a field that is absent is unchanged. `version` is
          *     required and must be the one the client read; a stale one is 409
          *     `record was changed by someone else` and nothing is changed.
-         *     `permissions` is the whole new list. Removing a permission needs only
-         *     `roles:edit`; adding one the caller does not hold is 422 `contains a
-         *     permission you do not hold` on `permissions`, and nothing is changed.
+         *     `permissions` is the whole new list. Every permission it adds or
+         *     removes must be held by the caller (in any active branch), else 422
+         *     `contains a permission you do not hold` on `permissions`, and nothing
+         *     is changed.
          *     A change that would leave no active staff member holding both
          *     `roles:edit` and `staff:edit` is 422 `would leave nobody able to manage
          *     roles and staff` on `permissions`. The same rules as `createRole` apply
@@ -830,6 +836,233 @@ export interface paths {
          *     your own role`; `would leave nobody able to manage roles and staff`.
          */
         delete: operations["unassignRole"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/invitations/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * See what an invitation token invites to
+         * @description The token comes in the body, never in the path (the access log records
+         *     paths). An unknown, used, revoked or expired token, or one of the wrong
+         *     shape, is the same 404 `invitation is not valid`. Every request that
+         *     has a well-formed token counts against the address throttle (20 per 15
+         *     minutes, then 429 with `Retry-After`).
+         */
+        post: operations["lookupInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/invitations/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create an account from an invitation
+         * @description The only way a staff account is created. The token is checked first, with
+         *     the same 404 `invitation is not valid` as `lookupInvitation` and the same
+         *     throttle; then `name` (optional, defaults to the invited name) and the
+         *     password policy of `resetPassword` (422 on `password`; the invitation
+         *     stays pending). The account gets the invited role in the invited branch.
+         *     It does not sign anybody in. A token that was valid when read but is
+         *     not any more when the account is made (accepted at the same moment,
+         *     revoked, expired, its branch closed, the address taken) is 409
+         *     `invitation is no longer valid`. 503 `server busy` (with `Retry-After`)
+         *     when no password-hashing slot became free in time.
+         */
+        post: operations["acceptInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/staff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List staff
+         * @description Page mode (`page`, `per_page`, `sort`, `filters`) answers `{data,
+         *     total}`; the default order is `name`. `ids` (many mode) answers `{data}`
+         *     with exactly those members, ordered by id, and takes no other list
+         *     parameter. Sortable and filterable: `name`, `email`, `is_active`,
+         *     `created_at`, `updated_at`. Every member carries their assignments,
+         *     read for the whole page in one statement. Cursor mode is not offered.
+         */
+        get: operations["listStaff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/staff/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The staff member's id (uuid, the 36-character form). */
+                id: components["parameters"]["StaffMemberId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one staff member
+         * @description A malformed id is a 404 too, since no such record can exist.
+         */
+        get: operations["getStaff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rename, deactivate or reactivate a staff member
+         * @description A partial update with optimistic locking: `version` is required, an
+         *     absent field is left alone. `name` is 1 to 100 characters. Setting
+         *     `is_active` to `false` deactivates: in the same transaction every
+         *     session of the member is deleted and their open password-reset links
+         *     stop working, so they are signed out at once. It is refused with 422 on
+         *     `is_active`: `you cannot deactivate yourself`; `holds a permission you
+         *     do not hold` (also for reactivating: the member holds, over every
+         *     active branch, a permission the caller does not); `would leave nobody
+         *     able to manage roles and staff`. There is no create and no delete.
+         */
+        patch: operations["updateStaff"];
+        trace?: never;
+    };
+    "/api/v1/branches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List branches
+         * @description Every branch, inactive ones included, ordered by code.
+         */
+        get: operations["listBranches"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List invitations
+         * @description Page mode (`page`, `per_page`, `sort`, `filters`) answers `{data,
+         *     total}`; the default order is newest first (`-created_at`). `ids` (many
+         *     mode) answers `{data}` and takes no other list parameter. Filterable:
+         *     `email`, `status` (`pending`, `expired`, `accepted`, `revoked`),
+         *     `created_at`, `expires_at`; sortable: `email`, `created_at`,
+         *     `expires_at`. The token is never returned.
+         */
+        get: operations["listInvitations"];
+        put?: never;
+        /**
+         * Invite a person
+         * @description Needs `staff:create` in the role the caller holds in `branch_id` (403
+         *     `forbidden` otherwise, also for an unknown or inactive branch). `email`
+         *     is trimmed and lower-cased, at most 254 characters, one `@` and a dot in
+         *     the domain; it is not looked up. `name` is 1 to 100 characters. 422:
+         *     `email` `already exists` (a staff member has it) or `already invited`
+         *     (an open invitation has it, pending or expired); `role_id` `does not
+         *     exist` or `grants a permission you do not hold` (the role grants
+         *     something the caller lacks in that branch). The link is mailed after the
+         *     invitation is stored, valid 7 days and single use; it is not returned.
+         *     Creating and resending count together: 20 per hour per inviter, then 429
+         *     with `Retry-After`.
+         */
+        post: operations["createInvitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invitations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The invitation's id (uuid, the 36-character form). */
+                id: components["parameters"]["InvitationId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke an invitation
+         * @description Sets `revoked_at`; the link stops working. Only a pending or expired
+         *     invitation can be revoked, else 409 `invitation is no longer open`. 422
+         *     on `id`: `holds a permission you do not hold` (the invitation's role
+         *     grants something the caller lacks in its branch). 403 when the caller
+         *     does not hold `staff:create` in the invitation's branch, as for
+         *     `createInvitation`. A malformed id is a 404.
+         */
+        delete: operations["revokeInvitation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invitations/{id}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The invitation's id (uuid, the 36-character form). */
+                id: components["parameters"]["InvitationId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send an invitation again
+         * @description Makes a new token (the old link stops working) and a new 7-day expiry,
+         *     and mails it. Only a pending or expired invitation, else 409 `invitation
+         *     is no longer open`; the same 403 and 422 on `id` as `revokeInvitation`; it counts
+         *     against the inviter's 20 per hour like `createInvitation` (429 with
+         *     `Retry-After`).
+         */
+        post: operations["resendInvitation"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1477,6 +1710,164 @@ export interface components {
         UploadResponse: {
             data: components["schemas"]["Upload"];
         };
+        Branch: {
+            /** Format: uuid */
+            id: string;
+            code: string;
+            name: string;
+            is_active: boolean;
+        };
+        BranchMany: {
+            data: components["schemas"]["Branch"][];
+        };
+        StaffAssignment: {
+            /**
+             * @description Whether the caller may change this assignment: they hold `staff:edit`
+             *     in the branch, hold every permission of the member's role there, and
+             *     it is not their own. The server enforces the rules either way.
+             */
+            editable: boolean;
+            /**
+             * @description Why `editable` is false, else null. `not_in_branch`: the caller
+             *     cannot manage staff in the branch. `holds_more`: the member holds a
+             *     permission the caller does not hold there. `self`: the caller's own
+             *     assignment.
+             * @enum {string|null}
+             */
+            reason: "not_in_branch" | "holds_more" | "self" | null;
+            branch: components["schemas"]["Branch"];
+            role: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            };
+            /**
+             * Format: int32
+             * @description The version of the assignment.
+             */
+            version: number;
+        };
+        StaffMember: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            email: string;
+            is_active: boolean;
+            /** @enum {string} */
+            locale: "th" | "en";
+            /** @description One entry per assignment, by branch code. No password and no session data, ever. */
+            branches: components["schemas"]["StaffAssignment"][];
+            /** Format: int32 */
+            version: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        StaffResponse: {
+            data: components["schemas"]["StaffMember"];
+        };
+        /** @description Page mode. */
+        StaffList: {
+            data: components["schemas"]["StaffMember"][];
+            total: number;
+        };
+        /** @description Many mode (`ids`). */
+        StaffMany: {
+            data: components["schemas"]["StaffMember"][];
+        };
+        StaffUpdate: {
+            /** Format: int32 */
+            version: number;
+            name?: string;
+            is_active?: boolean;
+        };
+        Invitation: {
+            /** Format: uuid */
+            id: string;
+            email: string;
+            name: string;
+            branch: {
+                /** Format: uuid */
+                id: string;
+                code: string;
+                name: string;
+            };
+            /** @description Null for a closed invitation whose role has been deleted. */
+            role: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            } | null;
+            /**
+             * @description Derived. `expired` is a pending invitation whose `expires_at` has passed.
+             * @enum {string}
+             */
+            status: "pending" | "expired" | "accepted" | "revoked";
+            invited_by: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+            };
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            accepted_at: string | null;
+            /** Format: date-time */
+            revoked_at: string | null;
+            /** Format: int32 */
+            version: number;
+            /** Format: date-time */
+            created_at: string;
+        };
+        InvitationResponse: {
+            data: components["schemas"]["Invitation"];
+        };
+        /** @description Page mode. */
+        InvitationList: {
+            data: components["schemas"]["Invitation"][];
+            total: number;
+        };
+        /** @description Many mode (`ids`). */
+        InvitationMany: {
+            data: components["schemas"]["Invitation"][];
+        };
+        InvitationCreate: {
+            /** @description Trimmed and lower-cased; at most 254 characters. */
+            email: string;
+            name: string;
+            /** Format: uuid */
+            branch_id: string;
+            /** Format: uuid */
+            role_id: string;
+        };
+        InvitationLookupRequest: {
+            /** @description The token from the invitation link. */
+            token: string;
+        };
+        InvitationLookupResponse: {
+            data: {
+                email: string;
+                name: string;
+                branch: {
+                    code: string;
+                    name: string;
+                };
+                role: {
+                    name: string;
+                };
+                /** Format: date-time */
+                expires_at: string;
+            };
+        };
+        InvitationAcceptRequest: {
+            /** @description The token from the invitation link. */
+            token: string;
+            /** @description The same policy as `new_password` of `resetPassword`. */
+            password: string;
+            /** @description Absent means the name the invitation carries. */
+            name?: string;
+        };
     };
     responses: {
         /**
@@ -1716,6 +2107,10 @@ export interface components {
         RoleId: string;
         /** @description The staff member's id (uuid, the 36-character form). */
         StaffId: string;
+        /** @description The staff member's id (uuid, the 36-character form). */
+        StaffMemberId: string;
+        /** @description The invitation's id (uuid, the 36-character form). */
+        InvitationId: string;
         /** @description The branch's id (uuid, the 36-character form). */
         PathBranchId: string;
         /** @description The category's id (uuid, the 36-character form). */
@@ -3265,6 +3660,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             405: components["responses"]["MethodNotAllowed"];
             409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
             503: components["responses"]["ServiceUnavailable"];
         };
     };
@@ -3399,6 +3795,397 @@ export interface operations {
             405: components["responses"]["MethodNotAllowed"];
             422: components["responses"]["Validation"];
             503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    lookupInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationLookupRequest"];
+            };
+        };
+        responses: {
+            /** @description Who is invited, to which branch and role. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["CacheControlNoStore"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationLookupResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Validation"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    acceptInvitation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationAcceptRequest"];
+            };
+        };
+        responses: {
+            /** @description The account was created. */
+            204: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    "Cache-Control": components["headers"]["CacheControlNoStore"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Validation"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listStaff: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Page number, from 1 (default 1), page mode only. `(page - 1) * per_page`
+                 *     above 100000 is a 422: page deeper through filters or the cursor.
+                 */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page, 1 to 100 (default 20). `0` is not allowed. */
+                per_page?: components["parameters"]["PerPage"];
+                /**
+                 * @description Page mode only. Comma-separated fields, `-` prefix for descending, for
+                 *     example `-created_at,name`. At most 3 keys, each sortable for the
+                 *     resource, no repeats. The id is always the last key, so pages never
+                 *     overlap.
+                 */
+                sort?: components["parameters"]["Sort"];
+                /**
+                 * @description The JSON of Refine's `CrudFilters` array, URL-encoded. At most 8192
+                 *     bytes, groups nested at most 3 deep, at most 20 conditions, string
+                 *     values at most 200 characters, `in`/`nin` lists of 1 to 100 items, no
+                 *     empty group, no keys other than `field`, `operator` and `value`. The top
+                 *     level is AND. Each resource declares which fields and operators it
+                 *     accepts; anything else is a 422 on `filters`.
+                 */
+                filters?: components["parameters"]["Filters"];
+                /**
+                 * @description Many mode (`getMany`): 1 to 100 comma-separated uuids, duplicates
+                 *     removed; no other list parameter. Rows come back ordered by id.
+                 */
+                ids?: components["parameters"]["Ids"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of staff with the total, or the members asked for by `ids`. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffList"] | components["schemas"]["StaffMany"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            405: components["responses"]["MethodNotAllowed"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    getStaff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The staff member's id (uuid, the 36-character form). */
+                id: components["parameters"]["StaffMemberId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The staff member. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+        };
+    };
+    updateStaff: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                /** @description The staff member's id (uuid, the 36-character form). */
+                id: components["parameters"]["StaffMemberId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffUpdate"];
+            };
+        };
+        responses: {
+            /** @description The staff member as stored. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    listBranches: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The branches. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BranchMany"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            405: components["responses"]["MethodNotAllowed"];
+        };
+    };
+    listInvitations: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Page number, from 1 (default 1), page mode only. `(page - 1) * per_page`
+                 *     above 100000 is a 422: page deeper through filters or the cursor.
+                 */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page, 1 to 100 (default 20). `0` is not allowed. */
+                per_page?: components["parameters"]["PerPage"];
+                /**
+                 * @description Page mode only. Comma-separated fields, `-` prefix for descending, for
+                 *     example `-created_at,name`. At most 3 keys, each sortable for the
+                 *     resource, no repeats. The id is always the last key, so pages never
+                 *     overlap.
+                 */
+                sort?: components["parameters"]["Sort"];
+                /**
+                 * @description The JSON of Refine's `CrudFilters` array, URL-encoded. At most 8192
+                 *     bytes, groups nested at most 3 deep, at most 20 conditions, string
+                 *     values at most 200 characters, `in`/`nin` lists of 1 to 100 items, no
+                 *     empty group, no keys other than `field`, `operator` and `value`. The top
+                 *     level is AND. Each resource declares which fields and operators it
+                 *     accepts; anything else is a 422 on `filters`.
+                 */
+                filters?: components["parameters"]["Filters"];
+                /**
+                 * @description Many mode (`getMany`): 1 to 100 comma-separated uuids, duplicates
+                 *     removed; no other list parameter. Rows come back ordered by id.
+                 */
+                ids?: components["parameters"]["Ids"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of invitations with the total, or the invitations asked for by `ids`. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationList"] | components["schemas"]["InvitationMany"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            405: components["responses"]["MethodNotAllowed"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    createInvitation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationCreate"];
+            };
+        };
+        responses: {
+            /** @description The invitation as stored. */
+            201: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            405: components["responses"]["MethodNotAllowed"];
+            413: components["responses"]["PayloadTooLarge"];
+            415: components["responses"]["UnsupportedMediaType"];
+            422: components["responses"]["Validation"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
+    revokeInvitation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                /** @description The invitation's id (uuid, the 36-character form). */
+                id: components["parameters"]["InvitationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The revoked invitation. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    resendInvitation: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description The session's CSRF token (`csrf_token` from `GET /api/v1/auth/me`).
+                 *     Required on an authenticated unsafe request; otherwise 403 `invalid
+                 *     csrf token`. On `logout` it is needed only when a live session is
+                 *     presented.
+                 */
+                "X-CSRF-Token"?: components["parameters"]["CsrfToken"];
+            };
+            path: {
+                /** @description The invitation's id (uuid, the 36-character form). */
+                id: components["parameters"]["InvitationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The invitation, with its new expiry. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvitationResponse"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
 }

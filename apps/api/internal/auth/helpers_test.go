@@ -90,6 +90,11 @@ func (f *fakeMailer) SendPasswordReset(ctx context.Context, to, link string) err
 	return err
 }
 
+func (f *fakeMailer) SendInvitation(ctx context.Context, to, _, _, link string) error {
+	f.sent <- sentMail{to, link}
+	return nil
+}
+
 // expectMail waits for one mail.
 func (f *fakeMailer) expectMail(t *testing.T) sentMail {
 	t.Helper()

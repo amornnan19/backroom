@@ -132,6 +132,7 @@ describe("stock", () => {
       "Products",
       "Stock",
       "Suppliers",
+      "Staff",
       "Roles",
     ]);
 

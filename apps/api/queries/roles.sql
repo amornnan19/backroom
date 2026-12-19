@@ -61,3 +61,10 @@ returning *;
 
 -- name: DeleteStaffBranch :execrows
 delete from staff_branches where staff_id = $1 and branch_id = $2;
+
+-- What the role of a staff member in a branch grants. No row: no assignment.
+-- name: GetAssignmentPermissions :one
+select r.permissions
+from staff_branches sb
+join roles r on r.id = sb.role_id
+where sb.staff_id = $1 and sb.branch_id = $2;

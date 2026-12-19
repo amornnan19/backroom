@@ -70,13 +70,14 @@ delete from sessions where staff_id = $1 and id <> $2;
 -- name: DeleteStaffSessions :exec
 delete from sessions where staff_id = $1;
 
--- name: EnsureThrottleRow :exec
+-- Creates the row when it is missing and locks it either way, in one
+-- statement: the conflict branch takes the row lock, and PostgreSQL retries
+-- when the row was deleted meanwhile. Two statements (insert, then select for
+-- update) left a gap in which a release or the cleanup could delete the row.
+-- name: ReserveThrottleRow :one
 insert into login_throttle (key, failures, window_started_at) values ($1, 0, $2)
-on conflict (key) do nothing;
-
--- name: LockThrottleRow :one
-select key, failures, window_started_at, locked_until
-from login_throttle where key = $1 for update;
+on conflict (key) do update set key = excluded.key
+returning key, failures, window_started_at, locked_until;
 
 -- name: SaveThrottleRow :exec
 update login_throttle set failures = $2, window_started_at = $3, locked_until = $4
@@ -95,10 +96,14 @@ where key = @key;
 
 -- At most 500 rows per call. skip locked: a row another attempt is working on
 -- is left for later, so this cleanup can never wait on it and deadlock with it.
+-- An inviter key counts over an hour, not the usual window, so it is kept until
+-- invite_horizon.
 -- name: DeleteStaleThrottleRows :exec
 delete from login_throttle where login_throttle.key in (
     select t.key from login_throttle t
-    where t.window_started_at <= $1 and (t.locked_until is null or t.locked_until <= $2)
+    where t.window_started_at <= sqlc.arg(window_started_at)
+      and (t.locked_until is null or t.locked_until <= sqlc.arg(locked_until))
+      and (t.key not like 'inviter:%' or t.window_started_at <= sqlc.arg(invite_horizon)::timestamptz)
     limit 500
     for update skip locked
 );

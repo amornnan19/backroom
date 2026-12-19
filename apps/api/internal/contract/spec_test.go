@@ -26,9 +26,11 @@ import (
 	"github.com/amornnan19/backroom/apps/api/internal/config"
 	"github.com/amornnan19/backroom/apps/api/internal/httpserver"
 	"github.com/amornnan19/backroom/apps/api/internal/httpx"
+	"github.com/amornnan19/backroom/apps/api/internal/invitations"
 	"github.com/amornnan19/backroom/apps/api/internal/mailer"
 	"github.com/amornnan19/backroom/apps/api/internal/products"
 	"github.com/amornnan19/backroom/apps/api/internal/roles"
+	"github.com/amornnan19/backroom/apps/api/internal/staff"
 	"github.com/amornnan19/backroom/apps/api/internal/stock"
 	"github.com/amornnan19/backroom/apps/api/internal/suppliers"
 	"github.com/amornnan19/backroom/apps/api/internal/tenant"
@@ -112,6 +114,8 @@ func newServerWith(t *testing.T, pool *pgxpool.Pool, mail mailer.Mailer, readTim
 	stk := stock.New(pool, log)
 	tn := tenant.New(pool, log)
 	rol := roles.New(pool, log)
+	stf := staff.New(pool, log)
+	inv := invitations.New(pool, log, h, mail, "http://localhost:5173")
 	up, err := uploads.New(pool, log, filepath.Join(t.TempDir(), "uploads"))
 	if err != nil {
 		t.Fatalf("uploads: %v", err)
@@ -129,6 +133,8 @@ func newServerWith(t *testing.T, pool *pgxpool.Pool, mail mailer.Mailer, readTim
 		up.Register(r)
 		stk.Register(r)
 		rol.Register(r)
+		stf.Register(r)
+		inv.Register(r)
 	})
 	ts := httptest.NewServer(srv.Handler)
 	t.Cleanup(ts.Close)

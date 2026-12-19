@@ -132,7 +132,9 @@ func (q *Queries) DeleteStaleSessionsForStaff(ctx context.Context, arg DeleteSta
 const deleteStaleThrottleRows = `-- name: DeleteStaleThrottleRows :exec
 delete from login_throttle where login_throttle.key in (
     select t.key from login_throttle t
-    where t.window_started_at <= $1 and (t.locked_until is null or t.locked_until <= $2)
+    where t.window_started_at <= $1
+      and (t.locked_until is null or t.locked_until <= $2)
+      and (t.key not like 'inviter:%' or t.window_started_at <= $3::timestamptz)
     limit 500
     for update skip locked
 )
@@ -141,12 +143,15 @@ delete from login_throttle where login_throttle.key in (
 type DeleteStaleThrottleRowsParams struct {
 	WindowStartedAt time.Time
 	LockedUntil     pgtype.Timestamptz
+	InviteHorizon   time.Time
 }
 
 // At most 500 rows per call. skip locked: a row another attempt is working on
 // is left for later, so this cleanup can never wait on it and deadlock with it.
+// An inviter key counts over an hour, not the usual window, so it is kept until
+// invite_horizon.
 func (q *Queries) DeleteStaleThrottleRows(ctx context.Context, arg DeleteStaleThrottleRowsParams) error {
-	_, err := q.db.Exec(ctx, deleteStaleThrottleRows, arg.WindowStartedAt, arg.LockedUntil)
+	_, err := q.db.Exec(ctx, deleteStaleThrottleRows, arg.WindowStartedAt, arg.LockedUntil, arg.InviteHorizon)
 	return err
 }
 
@@ -156,21 +161,6 @@ delete from login_throttle where key = $1
 
 func (q *Queries) DeleteThrottleKey(ctx context.Context, key string) error {
 	_, err := q.db.Exec(ctx, deleteThrottleKey, key)
-	return err
-}
-
-const ensureThrottleRow = `-- name: EnsureThrottleRow :exec
-insert into login_throttle (key, failures, window_started_at) values ($1, 0, $2)
-on conflict (key) do nothing
-`
-
-type EnsureThrottleRowParams struct {
-	Key             string
-	WindowStartedAt time.Time
-}
-
-func (q *Queries) EnsureThrottleRow(ctx context.Context, arg EnsureThrottleRowParams) error {
-	_, err := q.db.Exec(ctx, ensureThrottleRow, arg.Key, arg.WindowStartedAt)
 	return err
 }
 
@@ -398,23 +388,6 @@ func (q *Queries) LockStaffForShare(ctx context.Context, id uuid.UUID) (LockStaf
 	return i, err
 }
 
-const lockThrottleRow = `-- name: LockThrottleRow :one
-select key, failures, window_started_at, locked_until
-from login_throttle where key = $1 for update
-`
-
-func (q *Queries) LockThrottleRow(ctx context.Context, key string) (LoginThrottle, error) {
-	row := q.db.QueryRow(ctx, lockThrottleRow, key)
-	var i LoginThrottle
-	err := row.Scan(
-		&i.Key,
-		&i.Failures,
-		&i.WindowStartedAt,
-		&i.LockedUntil,
-	)
-	return i, err
-}
-
 const markPasswordResetUsed = `-- name: MarkPasswordResetUsed :execrows
 update password_resets set used_at = $2 where id = $1 and used_at is null
 `
@@ -471,6 +444,33 @@ func (q *Queries) RehashStaffPassword(ctx context.Context, arg RehashStaffPasswo
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const reserveThrottleRow = `-- name: ReserveThrottleRow :one
+insert into login_throttle (key, failures, window_started_at) values ($1, 0, $2)
+on conflict (key) do update set key = excluded.key
+returning key, failures, window_started_at, locked_until
+`
+
+type ReserveThrottleRowParams struct {
+	Key             string
+	WindowStartedAt time.Time
+}
+
+// Creates the row when it is missing and locks it either way, in one
+// statement: the conflict branch takes the row lock, and PostgreSQL retries
+// when the row was deleted meanwhile. Two statements (insert, then select for
+// update) left a gap in which a release or the cleanup could delete the row.
+func (q *Queries) ReserveThrottleRow(ctx context.Context, arg ReserveThrottleRowParams) (LoginThrottle, error) {
+	row := q.db.QueryRow(ctx, reserveThrottleRow, arg.Key, arg.WindowStartedAt)
+	var i LoginThrottle
+	err := row.Scan(
+		&i.Key,
+		&i.Failures,
+		&i.WindowStartedAt,
+		&i.LockedUntil,
+	)
+	return i, err
 }
 
 const saveThrottleRow = `-- name: SaveThrottleRow :exec

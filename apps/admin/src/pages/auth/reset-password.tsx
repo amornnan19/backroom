@@ -1,8 +1,9 @@
 import { useGo, useNotification, useUpdatePassword } from "@refinedev/core";
 import { Alert, Button, Form, Input, Result } from "antd";
 import { useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useNavigate } from "react-router";
 import { AuthCard, BackToSignIn } from "./card";
+import { useLinkToken } from "./use-link-token";
 
 type Values = { password: string; confirmPassword: string };
 
@@ -25,7 +26,7 @@ function Unusable({ title }: { title: string }) {
 }
 
 export function ResetPasswordPage() {
-  const [params] = useSearchParams();
+  const token = useLinkToken();
   const [form] = Form.useForm<Values>();
   const [failure, setFailure] = useState<string>();
   const [tokenFailed, setTokenFailed] = useState(false);
@@ -36,7 +37,7 @@ export function ResetPasswordPage() {
     mutationOptions: { onSuccess: () => undefined },
   });
 
-  if (!params.get("token")) {
+  if (!token) {
     return <Unusable title="This reset link is incomplete." />;
   }
   if (tokenFailed) {
@@ -45,7 +46,7 @@ export function ResetPasswordPage() {
 
   async function submit({ password }: Values) {
     setFailure(undefined);
-    const result = await updatePassword({ password });
+    const result = await updatePassword({ password, token });
     if (result?.success) {
       const message = result.successNotification?.message;
       if (message) {
