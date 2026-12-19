@@ -138,7 +138,8 @@ button:focus-visible,
 }
 
 .backroom-pending-card .ant-card-head,
-.backroom-pending-card .backroom-card-details {
+.backroom-pending-card .backroom-card-details,
+.backroom-pending-card .backroom-card-actions {
   opacity: 0.55;
 }
 
@@ -158,6 +159,27 @@ button:focus-visible,
 /* "Deleting…" sits on the name's line, so a pending row keeps its height. */
 .backroom-deleting {
   margin-left: 8px;
+}
+
+/* On a card it has a line of its own, so a long name does not re-flow the
+   columns. */
+.backroom-card-title .backroom-deleting {
+  display: block;
+  margin-left: 0;
+}
+
+/* Shown in place of a row's Delete while a bulk change is on. */
+/* Two short lines beside the Edit icon, no taller than the icon, so the row
+   keeps its height; words are never broken. */
+.backroom-delete-paused {
+  display: inline-block;
+  flex: none;
+  width: min-content;
+  font-size: 12px;
+  line-height: 1.2;
+  overflow-wrap: normal;
+  word-break: keep-all;
+  vertical-align: middle;
 }
 
 /* The product's image beside its name in the list. */
@@ -364,6 +386,12 @@ button:focus-visible,
   overflow-wrap: anywhere;
 }
 
+/* The name takes the room, so the thumbnail sits at the same x on every card. */
+.backroom-card-title > .backroom-name-cell {
+  flex: 1;
+  min-width: 0;
+}
+
 /* A variant of the product form: its fields side by side, the remove button
    at the end of the row. On a phone it is a bordered block of stacked fields. */
 .backroom-variant {
@@ -429,4 +457,69 @@ button:focus-visible,
     margin-bottom: 12px;
     justify-self: end;
   }
+}
+
+/* rc-table clones the column titles into a hidden measuring row. The title of
+   the selection column is a live checkbox, so without this the page would hold
+   two "Select all" checkboxes and Tab would stop on the invisible one. */
+.ant-table-measure-row {
+  visibility: hidden;
+}
+
+/* The bulk bar of the products list: the count, then the actions. At 576 px
+   and wider it is a box that is always there between the filters and the
+   table (idle it holds one muted line), tall enough for the two-line disabled
+   buttons, so the table never moves; on a phone it is stuck to the bottom of
+   the screen and only there while something is selected. */
+.backroom-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 66px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  background: #fff;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+}
+
+.backroom-bulk-count {
+  margin-right: 4px;
+  font-weight: 600;
+}
+
+.backroom-bulk-bar-phone {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  min-height: 0;
+  margin: 12px 0 0;
+  padding: 8px 12px;
+  background: #fff;
+  border-radius: 0;
+  border-width: 1px 0 0;
+  border-color: rgba(5, 5, 5, 0.12);
+}
+
+.backroom-bulk-bar-phone .ant-btn {
+  min-height: 40px;
+}
+
+/* The checkbox of a card, with a hit area of 40 by 40 px. */
+.backroom-select.ant-checkbox-wrapper {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  margin: 0;
+}
+
+/* One line for each product the API refused. */
+.backroom-refusals {
+  margin: 4px 0 0;
+  padding-left: 20px;
 }

@@ -97,7 +97,7 @@ func newServer(t *testing.T, pool *pgxpool.Pool, mail mailer.Mailer) *server {
 
 // newServerWith is newServer with the uploads read deadline shortened to
 // uploadTimeout when that is above zero.
-func newServerWith(t *testing.T, pool *pgxpool.Pool, mail mailer.Mailer, uploadTimeout time.Duration) *server {
+func newServerWith(t *testing.T, pool *pgxpool.Pool, mail mailer.Mailer, readTimeout time.Duration) *server {
 	t.Helper()
 	log := quietLog()
 	h := auth.New(pool, log, mail, auth.Options{PublicURL: "http://localhost:5173"})
@@ -109,8 +109,9 @@ func newServerWith(t *testing.T, pool *pgxpool.Pool, mail mailer.Mailer, uploadT
 	if err != nil {
 		t.Fatalf("uploads: %v", err)
 	}
-	if uploadTimeout > 0 {
-		up.SetReadTimeout(uploadTimeout)
+	if readTimeout > 0 {
+		up.SetReadTimeout(readTimeout)
+		prod.SetReadTimeout(readTimeout)
 	}
 	srv, routes := httpserver.Build(config.Config{}, log, pool, func(r *httpx.Router) {
 		h.Register(r)

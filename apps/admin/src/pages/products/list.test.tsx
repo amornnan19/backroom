@@ -38,7 +38,7 @@ function order() {
     .getAllByRole("row")
     .slice(1)
     .map((row) =>
-      (within(row).getAllByRole("cell")[1]!.textContent ?? "").replace(
+      (within(row).getAllByRole("cell")[2]!.textContent ?? "").replace(
         "Deleting…",
         "",
       ),
@@ -79,6 +79,7 @@ describe("products list", () => {
     expect(
       screen.getAllByRole("columnheader").map((cell) => cell.textContent),
     ).toEqual([
+      "",
       "SKU",
       "Name",
       "Category",
@@ -100,7 +101,7 @@ describe("products list", () => {
     const cells = within(rowOf("Basic T-Shirt"))
       .getAllByRole("cell")
       .map((cell) => cell.textContent);
-    expect(cells.slice(0, 6)).toEqual([
+    expect(cells.slice(1, 7)).toEqual([
       "TSHIRT-BASIC",
       "Basic T-Shirt",
       "T-Shirts",

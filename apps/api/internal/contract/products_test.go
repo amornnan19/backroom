@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/amornnan19/backroom/apps/api/internal/mailer"
 	"github.com/amornnan19/backroom/apps/api/internal/seed"
@@ -143,6 +144,77 @@ func TestProductsResponsesMatchDocument(t *testing.T) {
 	x.do(call{method: "DELETE", path: productsBase + "/" + noProduct, session: session, header: hdr, want: 404})
 	x.do(call{method: "DELETE", path: productsBase + "/" + made, session: session, header: hdr, want: 200})
 
+	// bulk
+	bulkPath := productsBase + "/bulk"
+	bulkItems := func(skus ...string) map[string]any {
+		items := make([]map[string]any, len(skus))
+		for i, sku := range skus {
+			items[i] = map[string]any{"sku": sku, "name": "Bulk " + sku, "category_id": contractCat, "price": 1000,
+				"variants": []map[string]any{{"sku": sku + "-a", "name": "A"}}}
+		}
+		return map[string]any{"items": items}
+	}
+	oversized := `{"x":"` + strings.Repeat("a", 4<<20) + `"}`
+	x.do(call{method: "POST", path: bulkPath, body: bulkItems("bulk-1"), want: 401})
+	x.do(call{method: "POST", path: bulkPath, body: bulkItems("bulk-1"), session: session, want: 403})
+	x.do(call{method: "POST", path: bulkPath, body: bulkItems("bulk-1"), session: session, header: map[string]string{"X-CSRF-Token": csrf, "Origin": evilOrigin}, want: 403})
+	madeMany := x.do(call{method: "POST", path: bulkPath, body: bulkItems("bulk-1", "bulk-2"), session: session, header: hdr, want: 201})
+	var bulkIDs []string
+	rows, _ := madeMany.json()["data"].([]any)
+	for _, row := range rows {
+		id, _ := row.(map[string]any)["id"].(string)
+		bulkIDs = append(bulkIDs, id)
+	}
+	if len(bulkIDs) != 2 {
+		t.Fatalf("bulk create returned %d products", len(bulkIDs))
+	}
+	x.do(call{method: "POST", path: bulkPath, body: bulkItems("bulk-1"), session: session, header: hdr, want: 422}) // taken
+	tooMany := make([]string, 501)
+	for i := range tooMany {
+		tooMany[i] = "many-" + itoa(i)
+	}
+	x.do(call{method: "POST", path: bulkPath, body: bulkItems(tooMany...), session: session, header: hdr, want: 422, invalid: true})
+	x.do(call{method: "POST", path: bulkPath, body: map[string]any{"zzz_unknown_field": 1}, session: session, header: hdr, want: 400, invalid: true})
+	x.do(call{method: "POST", path: bulkPath, body: oversized, session: session, header: hdr, want: 413, invalid: true})
+	x.do(call{method: "POST", path: bulkPath, body: "{}", contentType: "text/plain", session: session, header: hdr, want: 415, invalid: true})
+	x.do(call{method: "PUT", path: bulkPath, body: "{}", session: session, header: hdr, want: 405})
+
+	archive := map[string]any{"ids": bulkIDs, "variables": map[string]any{"status": "archived"}}
+	x.do(call{method: "PATCH", path: bulkPath, body: archive, want: 401})
+	x.do(call{method: "PATCH", path: bulkPath, body: archive, session: session, want: 403})
+	changed := x.do(call{method: "PATCH", path: bulkPath, body: map[string]any{"ids": bulkIDs, "variables": map[string]any{"price_percent": -10}}, session: session, header: hdr, want: 200})
+	if rows, _ := changed.json()["data"].([]any); len(rows) != 2 || rows[0].(map[string]any)["price"] != float64(900) {
+		t.Errorf("bulk update returned %v", changed.json())
+	}
+	x.do(call{method: "PATCH", path: bulkPath, body: map[string]any{"ids": []string{bulkIDs[0], noProduct}, "variables": map[string]any{"price": 5}}, session: session, header: hdr, want: 422})
+	x.do(call{method: "PATCH", path: bulkPath, body: map[string]any{"ids": bulkIDs, "variables": map[string]any{"price": 5, "price_percent": 5}}, session: session, header: hdr, want: 422})
+	x.do(call{method: "PATCH", path: bulkPath, body: map[string]any{"ids": bulkIDs, "variables": map[string]any{"zzz_unknown_field": 1}}, session: session, header: hdr, want: 400, invalid: true})
+	x.do(call{method: "PATCH", path: bulkPath, body: oversized, session: session, header: hdr, want: 413, invalid: true})
+	x.do(call{method: "PATCH", path: bulkPath, body: "{}", contentType: "text/plain", session: session, header: hdr, want: 415, invalid: true})
+
+	drop := map[string]any{"ids": bulkIDs}
+	x.do(call{method: "DELETE", path: bulkPath, body: drop, want: 401})
+	x.do(call{method: "DELETE", path: bulkPath, body: drop, session: session, want: 403})
+	x.do(call{method: "DELETE", path: bulkPath, body: map[string]any{"ids": []string{prodBelt, prodCap, noProduct}}, session: session, header: hdr, want: 422}) // not a draft, history, missing
+	x.do(call{method: "DELETE", path: bulkPath, body: map[string]any{"ids": bulkIDs, "zzz_unknown_field": 1}, session: session, header: hdr, want: 400, invalid: true})
+	x.do(call{method: "DELETE", path: bulkPath, body: oversized, session: session, header: hdr, want: 413, invalid: true})
+	x.do(call{method: "DELETE", path: bulkPath, body: "{}", contentType: "text/plain", session: session, header: hdr, want: 415, invalid: true})
+	gone := x.do(call{method: "DELETE", path: bulkPath, body: drop, session: session, header: hdr, want: 200})
+	if rows, _ := gone.json()["data"].([]any); len(rows) != 2 {
+		t.Errorf("bulk delete returned %v", gone.json())
+	}
+
+	// 408: a body that is still arriving when the route's read deadline passes.
+	slowBody := newServerWith(t, pool, mailer.None{Logger: quietLog()}, 200*time.Millisecond)
+	for _, c := range []call{
+		{method: "POST", path: bulkPath, body: bulkItems("late-1", "late-2")},
+		{method: "PATCH", path: bulkPath, body: archive},
+		{method: "DELETE", path: bulkPath, body: drop},
+	} {
+		c.session, c.header, c.want, c.trickle = session, hdr, 408, 700*time.Millisecond
+		x.at(slowBody.URL).do(c)
+	}
+
 	// 503: every operation, while a table lock holds each statement past the
 	// pool's statement timeout.
 	short := slowPool(t, pool)
@@ -163,6 +235,9 @@ func TestProductsResponsesMatchDocument(t *testing.T) {
 		{method: "POST", path: productsBase, body: newBody},
 		{method: "PATCH", path: other, body: map[string]any{"version": 1, "name": "Slow"}},
 		{method: "DELETE", path: other},
+		{method: "POST", path: bulkPath, body: bulkItems("slow-1")},
+		{method: "PATCH", path: bulkPath, body: archive},
+		{method: "DELETE", path: bulkPath, body: drop},
 	} {
 		c.session, c.want = session, 503
 		if c.method != "GET" {

@@ -194,7 +194,10 @@ function nameError(text: string): string | undefined {
   return [...name].length > maxName ? messages.nameLong : undefined;
 }
 
-function priceError(text: string, negativeMessage: string): string | undefined {
+export function priceError(
+  text: string,
+  negativeMessage: string,
+): string | undefined {
   const satang = toSatang(text, { negative: true });
   if (satang === undefined) {
     return messages.amount;

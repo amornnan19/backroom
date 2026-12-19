@@ -113,14 +113,19 @@ const variantSKUKey = "product_variants_sku_key"
 
 // Handler serves the products routes.
 type Handler struct {
-	pool *pgxpool.Pool
-	log  *slog.Logger
+	pool        *pgxpool.Pool
+	log         *slog.Logger
+	readTimeout time.Duration // bulkReadTimeout unless SetReadTimeout changed it
 }
 
 // New returns a Handler. pool and log must not be nil.
 func New(pool *pgxpool.Pool, log *slog.Logger) *Handler {
-	return &Handler{pool: pool, log: log}
+	return &Handler{pool: pool, log: log, readTimeout: bulkReadTimeout}
 }
+
+// SetReadTimeout replaces how long the body of a bulk request may take to
+// arrive. It is for tests.
+func (h *Handler) SetReadTimeout(d time.Duration) { h.readTimeout = d }
 
 // Register adds the routes to r, each behind authenticated (in cmd/api,
 // (*auth.Handler).Authenticated).
@@ -133,6 +138,10 @@ func (h *Handler) Register(r *httpx.Router, authenticated func(http.Handler) htt
 	// roles and field-level permissions arrive.
 	route(http.MethodGet, basePath, h.list)
 	route(http.MethodPost, basePath, h.create)
+	// The literal path wins over {id}, so `bulk` is never read as an id.
+	route(http.MethodPost, basePath+"/bulk", h.bulkCreate)
+	route(http.MethodPatch, basePath+"/bulk", h.bulkUpdate)
+	route(http.MethodDelete, basePath+"/bulk", h.bulkDelete)
 	route(http.MethodGet, basePath+"/{id}", h.get)
 	route(http.MethodPatch, basePath+"/{id}", h.update)
 	route(http.MethodDelete, basePath+"/{id}", h.delete)
@@ -305,39 +314,57 @@ type createBody struct {
 	Variants      []variantInput `json:"variants"`
 }
 
+// cleanProduct is a create body after validation.
+type cleanProduct struct {
+	sku, name  string
+	categoryID uuid.UUID
+	status     string
+	price      int64
+	cost       int64
+	image      uuid.NullUUID
+	variants   []cleanVariant
+}
+
+// cleanCreate validates a create body, recording what is wrong on v under the
+// field names of the single route.
+func cleanCreate(v *httpx.Validator, body createBody) cleanProduct {
+	var c cleanProduct
+	c.sku = checkSKU(v, "sku", body.SKU)
+	c.name = checkName(v, "name", body.Name)
+	c.categoryID, _ = checkCategory(v, body.CategoryID)
+	c.status = "draft"
+	if body.Status != nil {
+		c.status = checkStatus(v, *body.Status)
+	}
+	if body.Price == nil {
+		v.Add("price", "is required")
+	} else {
+		c.price = checkMoney(v, "price", *body.Price)
+	}
+	if body.CostPrice != nil {
+		c.cost = checkMoney(v, "cost_price", *body.CostPrice)
+	}
+	if body.ImageUploadID != nil {
+		c.image = checkImage(v, *body.ImageUploadID)
+	}
+	c.variants = checkVariants(v, body.Variants, false)
+	if body.Price != nil && !outOfRange(c.price) {
+		checkDeltas(v, c.price, c.variants)
+	}
+	return c
+}
+
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	var body createBody
 	if err := httpx.DecodeJSON(w, r, &body); err != nil {
 		return err
 	}
 	v := httpx.NewValidator()
-	sku := checkSKU(v, "sku", body.SKU)
-	name := checkName(v, "name", body.Name)
-	categoryID, _ := checkCategory(v, body.CategoryID)
-	status := "draft"
-	if body.Status != nil {
-		status = checkStatus(v, *body.Status)
-	}
-	var price, cost int64
-	if body.Price == nil {
-		v.Add("price", "is required")
-	} else {
-		price = checkMoney(v, "price", *body.Price)
-	}
-	if body.CostPrice != nil {
-		cost = checkMoney(v, "cost_price", *body.CostPrice)
-	}
-	var image uuid.NullUUID
-	if body.ImageUploadID != nil {
-		image = checkImage(v, *body.ImageUploadID)
-	}
-	variants := checkVariants(v, body.Variants, false)
-	if body.Price != nil && !outOfRange(price) {
-		checkDeltas(v, price, variants)
-	}
+	c := cleanCreate(v, body)
 	if err := v.Err(); err != nil {
 		return err
 	}
+	variants := c.variants
 	id, err := uuid.NewV7()
 	if err != nil {
 		return httpx.Internal(err)
@@ -347,7 +374,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
 		if _, err := q.InsertProduct(ctx, dbgen.InsertProductParams{
-			ID: id, Sku: sku, Name: name, CategoryID: categoryID, Status: status, Price: price, CostPrice: cost, ImageUploadID: image,
+			ID: id, Sku: c.sku, Name: c.name, CategoryID: c.categoryID, Status: c.status, Price: c.price, CostPrice: c.cost, ImageUploadID: c.image,
 		}); err != nil {
 			return err
 		}

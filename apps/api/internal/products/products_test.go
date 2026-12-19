@@ -417,6 +417,9 @@ func TestEveryRouteNeedsASessionAndUnsafeOnesTheCSRFToken(t *testing.T) {
 		{http.MethodPost, base, newBody(map[string]any{"sku": "REFUSED-1"}), true},
 		{http.MethodPatch, base + "/" + pCap, map[string]any{"version": 1, "name": "Renamed"}, true},
 		{http.MethodDelete, base + "/" + pCap, nil, true},
+		{http.MethodPost, bulk, map[string]any{"items": []map[string]any{bulkItem("REFUSED-2")}}, true},
+		{http.MethodPatch, bulk, map[string]any{"ids": []string{pCap}, "variables": map[string]any{"name": "Renamed"}}, true},
+		{http.MethodDelete, bulk, map[string]any{"ids": []string{pCap}}, true},
 	}
 	cookie := map[string]string{"Cookie": auth.CookieName + "=" + e.cookie}
 	for _, r := range routes {
@@ -442,7 +445,7 @@ func TestEveryRouteNeedsASessionAndUnsafeOnesTheCSRFToken(t *testing.T) {
 	if n := e.count(`select count(*) from products`); n != 6 {
 		t.Errorf("products = %d after refused requests, want 6", n)
 	}
-	if n := e.count(`select count(*) from products where name = 'Renamed' or sku = 'REFUSED-1'`); n != 0 {
+	if n := e.count(`select count(*) from products where name = 'Renamed' or sku in ('REFUSED-1', 'REFUSED-2')`); n != 0 {
 		t.Errorf("a refused request changed a product")
 	}
 }
@@ -1583,6 +1586,9 @@ func TestNoRouteEchoesADatabaseError(t *testing.T) {
 		{http.MethodPatch, base + "/" + pCap, map[string]any{"version": 1, "name": "x"}},
 		{http.MethodPatch, base + "/" + pCap, map[string]any{"version": 1, "variants": []map[string]any{{"sku": "X-1", "name": "x"}}}},
 		{http.MethodDelete, base + "/" + pCap, nil},
+		{http.MethodPost, bulk, map[string]any{"items": []map[string]any{bulkItem("ECHO-1")}}},
+		{http.MethodPatch, bulk, map[string]any{"ids": []string{pCap}, "variables": map[string]any{"status": "active"}}},
+		{http.MethodDelete, bulk, map[string]any{"ids": []string{pCap}}},
 	} {
 		res := e.do(r.method, r.path, r.body)
 		want := `{"statusCode":500,"message":"internal server error"}` + "\n"

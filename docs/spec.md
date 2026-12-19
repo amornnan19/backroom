@@ -145,7 +145,11 @@ Refine data provider is written once against them.
 | `custom` | any path under `/api/v1` | endpoint-specific |
 | `getApiUrl` | returns the base path | |
 
-Bulk endpoints are all-or-nothing: one transaction, at most 500 items.
+Bulk endpoints are all-or-nothing: one transaction, at most 500 items. They
+exist for products only so far; another resource gets them when a screen needs
+them. Errors are keyed by position (`items.<i>.<field>`, `ids.<i>`), and
+`updateMany` sends no `version`: each updated record's `version` moves on, so
+an open edit form meets a conflict on its next save.
 
 ### 5.2 Pagination and sorting
 
