@@ -62,6 +62,23 @@ type DocumentCounter struct {
 	LastValue int32
 }
 
+type Invitation struct {
+	ID              uuid.UUID
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	Version         int32
+	Email           string
+	Name            string
+	BranchID        uuid.UUID
+	RoleID          uuid.NullUUID
+	InvitedBy       uuid.UUID
+	TokenHash       []byte
+	ExpiresAt       time.Time
+	AcceptedAt      pgtype.Timestamptz
+	RevokedAt       pgtype.Timestamptz
+	AcceptedStaffID uuid.NullUUID
+}
+
 type LoginThrottle struct {
 	Key             string
 	Failures        int32

@@ -121,3 +121,40 @@ func (q *Queries) ListActiveBranches(ctx context.Context) ([]Branch, error) {
 	}
 	return items, nil
 }
+
+const listAllBranches = `-- name: ListAllBranches :many
+select id, code, name, is_active from branches order by code
+`
+
+type ListAllBranchesRow struct {
+	ID       uuid.UUID
+	Code     string
+	Name     string
+	IsActive bool
+}
+
+// Every branch, for the forms that pick one.
+func (q *Queries) ListAllBranches(ctx context.Context) ([]ListAllBranchesRow, error) {
+	rows, err := q.db.Query(ctx, listAllBranches)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAllBranchesRow
+	for rows.Next() {
+		var i ListAllBranchesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Code,
+			&i.Name,
+			&i.IsActive,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

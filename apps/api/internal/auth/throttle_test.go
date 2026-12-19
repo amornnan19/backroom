@@ -178,3 +178,36 @@ func TestUnknownEmailCostsAsMuchAsAWrongPassword(t *testing.T) {
 		t.Errorf("an unknown email took %v (median), a wrong password %v: the dummy hash work is missing", u, k)
 	}
 }
+
+// reserve creates the row and locks it in one statement, so a release (which
+// deletes the row) or the cleanup running at the same moment cannot make it
+// find no row.
+func TestReserveSurvivesTheRowBeingDeletedUnderIt(t *testing.T) {
+	e := newEnv(t)
+	const email = "hammer@backroom.test"
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for g := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 150 {
+				var err error
+				if g%2 == 0 {
+					err = e.h.ReserveOnce("acct:" + email)
+				} else {
+					err = e.h.ReleaseOnce(email)
+				}
+				if err != nil {
+					errs <- err
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Errorf("reserve or release failed: %v", err)
+	}
+}

@@ -170,22 +170,45 @@ func TestNoEscalationOnUpdate(t *testing.T) {
 		t.Errorf("a refused update changed the role: %v, version %d", got, e.versionOf(target))
 	}
 
-	// Keeping a permission the caller lacks is not adding it, and neither is
-	// removing one.
-	kept := u.send(http.MethodPatch, rolesPath+"/"+target, map[string]any{"version": version, "permissions": []string{"suppliers:list", "products:list"}}, nil)
-	wantStatus(t, "removing one the caller lacks", kept, 200)
-	if !slices.Equal(kept.perms(), []string{"products:list", "suppliers:list"}) {
+	// Removing one the caller lacks is refused as adding it is: otherwise a
+	// caller could strip a colleague's role and then demote them.
+	removedUnheld := u.send(http.MethodPatch, rolesPath+"/"+target, map[string]any{"version": version, "permissions": []string{"suppliers:list", "products:list"}}, nil)
+	wantField(t, "removing one the caller lacks", removedUnheld, "permissions", "contains a permission you do not hold")
+	if got := e.permissionsOf(target); len(got) != 3 || e.versionOf(target) != version {
+		t.Errorf("a refused removal changed the role: %v, version %d", got, e.versionOf(target))
+	}
+
+	// Keeping a permission the caller lacks is neither adding nor removing it.
+	kept := u.send(http.MethodPatch, rolesPath+"/"+target, map[string]any{"version": version, "permissions": []string{"products:list", "stock:list"}}, nil)
+	wantStatus(t, "removing one the caller holds and keeping the others", kept, 200)
+	if !slices.Equal(kept.perms(), []string{"products:list", "stock:list"}) {
 		t.Errorf("permissions = %v", kept.perms())
 	}
 	renamed := u.send(http.MethodPatch, rolesPath+"/"+target, map[string]any{"version": version + 1, "name": "renamed"}, nil)
 	wantStatus(t, "renaming a role that holds permissions the caller lacks", renamed, 200)
 
 	// Adding one the caller does hold is allowed.
-	granted := u.send(http.MethodPatch, rolesPath+"/"+target, map[string]any{"version": version + 2, "permissions": []string{"suppliers:list", "products:list", "roles:show"}}, nil)
+	granted := u.send(http.MethodPatch, rolesPath+"/"+target, map[string]any{"version": version + 2, "permissions": []string{"products:list", "stock:list", "roles:show"}}, nil)
 	wantStatus(t, "adding one the caller holds", granted, 200)
-	if !slices.Equal(granted.perms(), []string{"products:list", "roles:show", "suppliers:list"}) {
+	if !slices.Equal(granted.perms(), []string{"products:list", "roles:show", "stock:list"}) {
 		t.Errorf("permissions = %v", granted.perms())
 	}
+}
+
+// Deleting a role removes all its permissions, so the caller must hold them.
+func TestDeletingARoleNeedsItsPermissions(t *testing.T) {
+	e := newEnv(t)
+	editor := e.role("editor", "roles:edit", "roles:delete", "suppliers:list")
+	wide := e.role("wide", "suppliers:list", "stock:list")
+	narrow := e.role("narrow", "suppliers:list")
+	u := e.login(map[string]string{bkk: editor})
+
+	wantField(t, "delete a role that holds more", u.send(http.MethodDelete, rolesPath+"/"+wide, nil, nil), "permissions", "contains a permission you do not hold")
+	var n int
+	if err := e.pool.QueryRow(t.Context(), `select count(*) from roles where id = $1`, wide).Scan(&n); err != nil || n != 1 {
+		t.Errorf("a refused delete removed the role (%d, %v)", n, err)
+	}
+	wantStatus(t, "delete a role the caller holds everything of", u.send(http.MethodDelete, rolesPath+"/"+narrow, nil, nil), 200)
 }
 
 func TestARoleInUseCannotBeDeleted(t *testing.T) {
@@ -239,4 +262,51 @@ func TestLockoutCountsOnlyActiveStaffAndBranches(t *testing.T) {
 	wantField(t, "the other manager's only branch is inactive", dropEdit(), "permissions", refusal)
 	e.exec(`update branches set is_active = true where id = $1`, cnx)
 	wantStatus(t, "an active manager in an active branch", dropEdit(), 200)
+}
+
+// A closed invitation is history and does not pin its role; an open one
+// (pending, or expired but not revoked, since it can still be resent) does.
+func TestDeletingARoleWithInvitations(t *testing.T) {
+	invite := func(e *env, role, email string) string {
+		var id string
+		err := e.pool.QueryRow(t.Context(), `insert into invitations (email, name, branch_id, role_id, invited_by, token_hash, expires_at)
+			values ($1, 'Invited', $2, $3, $4, sha256(convert_to($1::text, 'UTF8')), now() + interval '7 days') returning id::text`,
+			email, bkk, role, ownerStaff).Scan(&id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	e := newEnv(t)
+	o := e.owner()
+
+	pending := e.role("pending role", "suppliers:list")
+	invite(e, pending, "pending@backroom.test")
+	res := o.send(http.MethodDelete, rolesPath+"/"+pending, nil, nil)
+	wantStatus(t, "pending", res, 409)
+	if res.message() != "role has an open invitation" {
+		t.Errorf("message = %q", res.message())
+	}
+
+	expired := e.role("expired role", "suppliers:list")
+	id := invite(e, expired, "expired@backroom.test")
+	e.exec(`update invitations set expires_at = now() - interval '1 day' where id = $1`, id)
+	wantStatus(t, "expired but not revoked", o.send(http.MethodDelete, rolesPath+"/"+expired, nil, nil), 409)
+
+	revoked := e.role("revoked role", "suppliers:list")
+	id = invite(e, revoked, "revoked@backroom.test")
+	e.exec(`update invitations set revoked_at = now() where id = $1`, id)
+	wantStatus(t, "revoked", o.send(http.MethodDelete, rolesPath+"/"+revoked, nil, nil), 200)
+	var role *string
+	if err := e.pool.QueryRow(t.Context(), `select role_id::text from invitations where id = $1`, id).Scan(&role); err != nil || role != nil {
+		t.Errorf("the revoked invitation still names a role: %v (%v)", role, err)
+	}
+
+	accepted := e.role("accepted role", "suppliers:list")
+	id = invite(e, accepted, "accepted@backroom.test")
+	member := e.staff(map[string]string{bkk: accepted})
+	e.exec(`update invitations set accepted_at = now(), accepted_staff_id = $2 where id = $1`, id, member.id)
+	wantStatus(t, "accepted, still held", o.send(http.MethodDelete, rolesPath+"/"+accepted, nil, nil), 409)
+	e.exec(`delete from staff_branches where staff_id = $1`, member.id)
+	wantStatus(t, "accepted, unassigned", o.send(http.MethodDelete, rolesPath+"/"+accepted, nil, nil), 200)
 }

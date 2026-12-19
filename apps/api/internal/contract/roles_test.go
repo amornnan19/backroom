@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/amornnan19/backroom/apps/api/internal/mailer"
 	"github.com/amornnan19/backroom/apps/api/internal/seed"
 	"github.com/amornnan19/backroom/apps/api/internal/testdb"
@@ -93,6 +96,10 @@ func TestRolesResponsesMatchDocument(t *testing.T) {
 	x.do(call{method: "DELETE", path: item, want: 401})
 	x.do(call{method: "DELETE", path: rolesBase + "/" + cashierRoleID, session: session, header: hdr, want: 409})
 	x.do(call{method: "DELETE", path: rolesBase + "/" + noRole, session: session, header: hdr, want: 404})
+	// 422: a caller who lacks a permission of the role cannot delete it.
+	wide := x.do(call{method: "POST", path: rolesBase, body: map[string]any{"name": "Wide contract role", "permissions": []string{"stock:list"}}, session: session, header: hdr, want: 201})
+	deleter, deleterCSRF := signInWith(t, pool, x, "roles:delete")
+	x.do(call{method: "DELETE", path: rolesBase + "/" + wide.data()["id"].(string), session: deleter, header: map[string]string{"X-CSRF-Token": deleterCSRF}, want: 422})
 	x.do(call{method: "DELETE", path: item, session: session, header: hdr, want: 200})
 
 	// assign
@@ -156,5 +163,26 @@ func TestRolesResponsesMatchDocument(t *testing.T) {
 		}
 	}
 
-	x.requireExercised([]string{permissionsBase, rolesBase, staffBase}, notExercisedRoles)
+	x.requireExercised([]string{permissionsBase, rolesBase, staffBase + "/{staffId}/branches/"}, notExercisedRoles)
+}
+
+// signInWith signs in a new staff member who holds only perms, in both
+// branches.
+func signInWith(t *testing.T, pool *pgxpool.Pool, x *exerciser, perms ...string) (string, string) {
+	t.Helper()
+	roleID, staffID := uuid.New(), uuid.New()
+	email := "limited-" + staffID.String() + "@backroom.test"
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`insert into roles (id, name, permissions) values ($1, $2, $3)`, []any{roleID, "limited " + roleID.String(), perms}},
+		{`insert into staff (id, email, name, password_hash) select $1, $2, 'Limited', password_hash from staff where email = 'owner@backroom.test'`, []any{staffID, email}},
+		{`insert into staff_branches (id, staff_id, branch_id, role_id) select gen_random_uuid(), $1, id, $2 from branches`, []any{staffID, roleID}},
+	} {
+		if _, err := pool.Exec(context.Background(), q.sql, q.args...); err != nil {
+			t.Fatalf("%s: %v", q.sql, err)
+		}
+	}
+	return signIn(t, x, email)
 }

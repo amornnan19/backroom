@@ -126,23 +126,57 @@ func TestNobodyChangesTheirOwnAssignment(t *testing.T) {
 }
 
 // Nobody locked out through an assignment: one member is the only manager and
-// somebody who may only edit staff removes or demotes them.
+// somebody who may only edit staff removes or demotes them. The manager holds
+// staff:edit in BKK and roles:edit in CNX, so the caller (who holds
+// staff:edit in BKK) holds everything the manager has there and may change it,
+// yet is no manager themselves.
 func TestAnAssignmentCannotLeaveNobodyManagingRolesAndStaff(t *testing.T) {
 	e := newEnv(t)
 	e.exec(`update staff set is_active = false where id = $1`, ownerStaff) // no longer a manager
-	manager := e.staff(map[string]string{bkk: ownerRole})
+	manager := e.staff(map[string]string{bkk: e.role("staff only", perm.StaffEdit), cnx: e.role("roles only", perm.RolesEdit)})
+	staffOnly := e.roleIn(manager.id, bkk)
 	staffer := e.role("staffer", perm.StaffEdit, "staff:list")
 	caller := e.login(map[string]string{bkk: staffer})
+	lister := e.role("lister", "staff:list")
 	const refusal = "would leave nobody able to manage roles and staff"
 
-	wantField(t, "demoting the only manager", caller.send(http.MethodPut, assignPath(manager.id, bkk), map[string]any{"role_id": staffer}, nil), "role_id", refusal)
+	wantField(t, "demoting the only manager", caller.send(http.MethodPut, assignPath(manager.id, bkk), map[string]any{"role_id": lister}, nil), "role_id", refusal)
 	wantField(t, "removing the only manager", caller.send(http.MethodDelete, assignPath(manager.id, bkk), nil, nil), "role_id", refusal)
-	if e.roleIn(manager.id, bkk) != ownerRole {
+	if e.roleIn(manager.id, bkk) != staffOnly {
 		t.Error("a refused call changed the manager's role")
 	}
 	// A second manager makes the same call fine.
 	e.assign(e.staff(nil).id, bkk, ownerRole)
 	wantStatus(t, "another manager exists", caller.send(http.MethodDelete, assignPath(manager.id, bkk), nil, nil), 200)
+}
+
+// Nobody changes someone who holds more than they do: what the target's
+// current role in the branch grants must all be held by the caller's role in
+// that branch, for a replace and for a remove.
+func TestNobodyChangesSomeoneWhoHoldsMore(t *testing.T) {
+	e := newEnv(t)
+	small := e.role("small admin", perm.StaffEdit, "products:list")
+	caller := e.login(map[string]string{bkk: small})
+	holdsMore := e.staff(map[string]string{bkk: e.role("big", perm.StaffEdit, "products:list", "products:create")})
+	holdsLess := e.staff(map[string]string{bkk: e.role("tiny", "products:list")})
+	holdsSame := e.staff(map[string]string{bkk: e.role("same", perm.StaffEdit, "products:list")})
+	harmless := e.role("harmless", "products:list")
+	// The target holds more in CNX only: the comparison is in the branch of the change.
+	elsewhere := e.staff(map[string]string{bkk: e.role("tiny two", "products:list"), cnx: ownerRole})
+	bigRole := e.roleIn(holdsMore.id, bkk)
+
+	const refusal = "holds a permission you do not hold"
+	wantField(t, "replace", caller.send(http.MethodPut, assignPath(holdsMore.id, bkk), map[string]any{"role_id": harmless}, nil), "role_id", refusal)
+	wantField(t, "remove", caller.send(http.MethodDelete, assignPath(holdsMore.id, bkk), nil, nil), "role_id", refusal)
+	if e.roleIn(holdsMore.id, bkk) != bigRole {
+		t.Error("a refused call changed the assignment")
+	}
+	wantStatus(t, "replace someone who holds less", caller.send(http.MethodPut, assignPath(holdsLess.id, bkk), map[string]any{"role_id": harmless}, nil), 200)
+	wantStatus(t, "remove someone who holds the same", caller.send(http.MethodDelete, assignPath(holdsSame.id, bkk), nil, nil), 200)
+	wantStatus(t, "replace where the target holds more only elsewhere", caller.send(http.MethodPut, assignPath(elsewhere.id, bkk), map[string]any{"role_id": harmless}, nil), 200)
+	wantStatus(t, "give a role to someone with no assignment there", caller.send(http.MethodPut, assignPath(e.staff(nil).id, bkk), map[string]any{"role_id": harmless}, nil), 200)
+	// The owner holds everything.
+	wantStatus(t, "the owner changes the big one", e.owner().send(http.MethodPut, assignPath(holdsMore.id, bkk), map[string]any{"role_id": harmless}, nil), 200)
 }
 
 // Two changes that are each fine alone but together leave nobody able to

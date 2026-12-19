@@ -153,6 +153,8 @@ func (h *Handler) Register(r *httpx.Router) {
 	r.Handle(http.MethodPost, basePath+"/password", signedIn, h.authed(h.changePassword))
 	r.Handle(http.MethodPost, basePath+"/password/forgot", httpx.Public("the member is not signed in"), h.handle(h.forgotPassword))
 	r.Handle(http.MethodPost, basePath+"/password/reset", httpx.Public("the reset token is the credential"), h.handle(h.resetPassword))
+	r.Handle(http.MethodPost, basePath+"/invitations/lookup", httpx.Public("the invitation token is the credential"), h.handle(h.lookupInvitation))
+	r.Handle(http.MethodPost, basePath+"/invitations/accept", httpx.Public("the invitation token is the credential"), h.handle(h.acceptInvitation))
 }
 
 // handle is httpx.Handle with one addition: a password computation that found

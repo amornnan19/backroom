@@ -42,6 +42,24 @@ func callerInBranch(r *http.Request, q *dbgen.Queries, caller auth.Identity, bra
 	return got.Permissions, err
 }
 
+// holdsTargetsRole is the rule that nobody changes someone who holds more than
+// they do, for an assignment: what the target's current role in the branch
+// grants must be held by the caller's role there. A target with no assignment
+// in the branch holds nothing.
+func holdsTargetsRole(r *http.Request, q *dbgen.Queries, mine []string, staff, branch uuid.UUID) error {
+	theirs, err := q.GetAssignmentPermissions(r.Context(), dbgen.GetAssignmentPermissionsParams{StaffID: staff, BranchID: branch})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !Holds(mine, theirs) {
+		return fieldError("role_id", MsgTargetHolds)
+	}
+	return nil
+}
+
 // assign answers `PUT /staff/{staffId}/branches/{branchId}`: it gives the
 // staff member the role in the branch, replacing the one they had there.
 func (h *Handler) assign(w http.ResponseWriter, r *http.Request) error {
@@ -89,6 +107,9 @@ func (h *Handler) assign(w http.ResponseWriter, r *http.Request) error {
 		if !exists {
 			return httpx.NotFound()
 		}
+		if err := holdsTargetsRole(r, q, mine, staff, branch); err != nil {
+			return err
+		}
 		target, err := q.GetRole(r.Context(), roleID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fieldError("role_id", "does not exist")
@@ -124,7 +145,11 @@ func (h *Handler) unassign(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	err = h.tx(r, func(q *dbgen.Queries) error {
-		if _, err := callerInBranch(r, q, caller, branch); err != nil {
+		mine, err := callerInBranch(r, q, caller, branch)
+		if err != nil {
+			return err
+		}
+		if err := holdsTargetsRole(r, q, mine, staff, branch); err != nil {
 			return err
 		}
 		n, err := q.DeleteStaffBranch(r.Context(), dbgen.DeleteStaffBranchParams{StaffID: staff, BranchID: branch})

@@ -1,9 +1,12 @@
 package auth
 
 import (
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/amornnan19/backroom/apps/api/internal/dbgen"
 )
 
 // BlockWorkers makes the reset workers wait for release before each job. It
@@ -41,3 +44,16 @@ func SetCleanupInterval(d time.Duration) (restore func()) {
 
 // CleanupOnce runs one throttle cleanup now.
 func (h *Handler) CleanupOnce() { h.cleanup(time.Now()) }
+
+// ReserveOnce charges one attempt to a key with a limit it cannot reach.
+func (h *Handler) ReserveOnce(key string) error {
+	r := httptest.NewRequestWithContext(h.ctx, "POST", "/", nil)
+	return h.reserve(r, time.Now(), rule{key: key, limit: 1 << 30})
+}
+
+// ReleaseOnce deletes the throttle key an account key "acct:"+email names,
+// the way a successful login does.
+func (h *Handler) ReleaseOnce(email string) error {
+	r := httptest.NewRequestWithContext(h.ctx, "POST", "/", nil)
+	return h.tx(h.ctx, func(q *dbgen.Queries) error { return h.release(q, r, email, "") })
+}

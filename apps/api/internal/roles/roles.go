@@ -13,6 +13,7 @@
 package roles
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -49,12 +50,17 @@ const (
 const lockKey int64 = 0x726f6c656c6f636b
 
 const (
-	msgUnknown     = "contains an unknown permission"
-	msgNotHeld     = "contains a permission you do not hold"
-	msgLockout     = "would leave nobody able to manage roles and staff"
-	msgRoleNotHeld = "grants a permission you do not hold"
-	msgOwnRole     = "you cannot change your own role"
-	msgInUse       = "role is assigned to staff"
+	// MsgTargetHolds is the refusal of a change to somebody who holds a
+	// permission the caller does not hold (see Holds).
+	MsgTargetHolds = "holds a permission you do not hold"
+
+	msgUnknown        = "contains an unknown permission"
+	msgNotHeld        = "contains a permission you do not hold"
+	msgLockout        = "would leave nobody able to manage roles and staff"
+	msgRoleNotHeld    = "grants a permission you do not hold"
+	msgOwnRole        = "you cannot change your own role"
+	msgInUse          = "role is assigned to staff"
+	msgOpenInvitation = "role has an open invitation"
 )
 
 var roleConstraints = httpx.ConstraintFields{
@@ -257,7 +263,36 @@ func fieldError(field, message string) error {
 // manage roles and staff. It runs after the write, in its transaction, under
 // the advisory lock.
 func keepsManagers(r *http.Request, q *dbgen.Queries, field string) error {
-	n, err := q.CountRoleManagers(r.Context())
+	return KeepsManagers(r.Context(), q, field)
+}
+
+func (h *Handler) tx(r *http.Request, fn func(q *dbgen.Queries) error) error {
+	return InLockedTx(r.Context(), h.pool, fn)
+}
+
+// InLockedTx runs fn in one transaction that holds the roles advisory lock, as
+// every write that changes who can manage roles and staff must (a role, an
+// assignment, a deactivation).
+func InLockedTx(ctx context.Context, pool *pgxpool.Pool, fn func(q *dbgen.Queries) error) error {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		if err := q.LockRoleChanges(ctx, lockKey); err != nil {
+			return err
+		}
+		return fn(q)
+	})
+}
+
+// Holds is the rule that nobody changes someone who holds more than they do:
+// it reports whether every permission in target is also in caller. The caller
+// compares the permissions in the scope of the change.
+func Holds(caller, target []string) bool { return !notHeld(target, caller) }
+
+// KeepsManagers is the lockout rule for a write made outside this package: it
+// is an error on field unless somebody can still manage roles and staff. Run
+// it after the write, in a transaction from InLockedTx.
+func KeepsManagers(ctx context.Context, q *dbgen.Queries, field string) error {
+	n, err := q.CountRoleManagers(ctx)
 	if err != nil {
 		return err
 	}
@@ -265,16 +300,6 @@ func keepsManagers(r *http.Request, q *dbgen.Queries, field string) error {
 		return fieldError(field, msgLockout)
 	}
 	return nil
-}
-
-func (h *Handler) tx(r *http.Request, fn func(q *dbgen.Queries) error) error {
-	return pgx.BeginFunc(r.Context(), h.pool, func(tx pgx.Tx) error {
-		q := dbgen.New(tx)
-		if err := q.LockRoleChanges(r.Context(), lockKey); err != nil {
-			return err
-		}
-		return fn(q)
-	})
 }
 
 type createBody struct {
@@ -374,9 +399,12 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return httpx.MapConstraint(err, roleConstraints)
 		}
-		// What this request adds is what the role did not have before it.
+		// What this request changes is what it adds and what it removes: nobody
+		// removes a permission they do not hold either, or they could strip a
+		// colleague's role and then demote them.
 		added := slices.DeleteFunc(slices.Clone(row.Permissions), func(p string) bool { return slices.Contains(row.OldPermissions, p) })
-		if notHeld(added, held) {
+		removed := slices.DeleteFunc(slices.Clone(row.OldPermissions), func(p string) bool { return slices.Contains(row.Permissions, p) })
+		if notHeld(added, held) || notHeld(removed, held) {
 			return fieldError("permissions", msgNotHeld)
 		}
 		if err := keepsManagers(r, q, "permissions"); err != nil {
@@ -404,13 +432,24 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) error {
 	}
 	var out dbgen.GetRoleRow
 	err = h.tx(r, func(q *dbgen.Queries) error {
+		held, err := heldBy(r, q)
+		if err != nil {
+			return err
+		}
 		row, err := q.DeleteRole(r.Context(), id)
 		var pg *pgconn.PgError
 		if errors.As(err, &pg) && pg.Code == "23001" {
 			return httpx.Conflict(msgInUse)
 		}
+		if errors.As(err, &pg) && pg.Code == "23514" && pg.ConstraintName == "invitations_open_has_role" {
+			return httpx.Conflict(msgOpenInvitation)
+		}
 		if err != nil {
 			return err
+		}
+		// Deleting removes every permission of the role.
+		if notHeld(row.Permissions, held) {
+			return fieldError("permissions", msgNotHeld)
 		}
 		out = dbgen.GetRoleRow{ID: row.ID, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt, Version: row.Version, Name: row.Name, Permissions: row.Permissions}
 		return nil

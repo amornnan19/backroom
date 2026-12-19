@@ -24,3 +24,7 @@ join roles r on r.id = sb.role_id
 cross join lateral unnest(r.permissions) as p
 where sb.staff_id = $1
 order by 1;
+
+-- Every branch, for the forms that pick one.
+-- name: ListAllBranches :many
+select id, code, name, is_active from branches order by code;
