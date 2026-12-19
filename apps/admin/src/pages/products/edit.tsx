@@ -21,6 +21,7 @@ import {
   unreachableText,
 } from "../../api/errors";
 import type { RequestError } from "../../api/http";
+import { useBranchPath } from "../../branch";
 import { formatAmount } from "../../money";
 import { useCategoryChoices } from "./categories";
 import { ProductFields } from "./fields";
@@ -68,6 +69,7 @@ function savedOf(product: Product): Saved {
 
 export function ProductEditPage() {
   const { id = "" } = useParams();
+  const branchPath = useBranchPath();
   const { notification } = AntdApp.useApp();
   const { query } = useOne<Product, RequestError>({
     resource: "products",
@@ -113,7 +115,7 @@ export function ProductEditPage() {
       <Result
         status="404"
         title="This product no longer exists."
-        extra={<Link to="/products">Back to products</Link>}
+        extra={<Link to={branchPath("/products")}>Back to products</Link>}
       />
     );
   }
@@ -162,6 +164,7 @@ type EditorProps = {
 };
 
 function ProductEditor({ product, reload }: EditorProps) {
+  const branchPath = useBranchPath();
   // The session ended (a 401 from a save or a reload): Refine is about to
   // navigate to the login page, and a leave prompt would swallow that.
   const session = useSessionEnded();
@@ -517,7 +520,7 @@ function ProductEditor({ product, reload }: EditorProps) {
           type="error"
           showIcon
           message="This product no longer exists."
-          action={<Link to="/products">Back to products</Link>}
+          action={<Link to={branchPath("/products")}>Back to products</Link>}
           style={{ marginBottom: 16 }}
         />
       ) : null}

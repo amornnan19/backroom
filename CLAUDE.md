@@ -136,6 +136,16 @@ repeat. The repository is public: no real credentials or personal data, and
   and is percent-decoded twice), never through `URLSearchParams`.
 - The CSRF token lives in memory only. The app makes no request to another
   origin; `disableTelemetry` stays on.
+- Every screen but Profile lives under `/b/<branch code>`; links and
+  `navigate` calls go through `useBranchPath`. `BranchGate` sets the branch
+  that `http.ts` sends as `X-Branch-Id` and empties the cache while it
+  renders, so navigations are not transitions: `BrowserRouter` keeps
+  `useTransitions={false}`. As a transition, that render ran while the old
+  branch's page was still on screen, which refetched with the new header and
+  showed one branch's rows under the other's name.
+- `fireEvent` runs inside `act()`, which flushes a transition at once: a test
+  that must see the state in between dispatches native events with
+  `IS_REACT_ACT_ENVIRONMENT = false` (`src/branch-race.test.tsx`).
 - A result the user must not miss (a failed sign-in, an invalid link) is shown
   inline, not only in a notification that fades.
 - A screen is not done until it has been driven in a real browser against the

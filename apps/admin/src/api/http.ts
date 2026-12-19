@@ -41,6 +41,19 @@ export function clearCsrfToken() {
   csrfToken = undefined;
 }
 
+// The branch the page in front of the user is about to read from or write to,
+// set by `BranchGate` while a branch page is shown. Every request carries it
+// as `X-Branch-Id` (a global route ignores it).
+let activeBranch: string | undefined;
+
+export function setActiveBranch(id: string | undefined) {
+  activeBranch = id;
+}
+
+export function getActiveBranch(): string | undefined {
+  return activeBranch;
+}
+
 function parseApiError(value: unknown): ApiError | undefined {
   if (typeof value !== "object" || value === null) {
     return undefined;
@@ -110,10 +123,36 @@ async function toError(response: Response): Promise<RequestError> {
   return error;
 }
 
+// A response that belongs to another branch is never used: a request is sent
+// with the branch that was active then, and if another is active (or none)
+// when the answer arrives, the caller gets the error an aborted request gives,
+// which pages and Refine already treat as "nothing to show".
 export async function request<T>(
   method: Method,
   path: string,
-  { body, form, headers: extra, query, signal }: Options = {},
+  options: Options = {},
+): Promise<T> {
+  const sentWith = activeBranch;
+  const moved = () => sentWith !== undefined && sentWith !== activeBranch;
+  const abandoned = () =>
+    new DOMException("The request belongs to another branch.", "AbortError");
+  let result: T;
+  try {
+    result = await send<T>(method, path, options, sentWith);
+  } catch (error) {
+    throw moved() ? abandoned() : error;
+  }
+  if (moved()) {
+    throw abandoned();
+  }
+  return result;
+}
+
+async function send<T>(
+  method: Method,
+  path: string,
+  { body, form, headers: extra, query, signal }: Options,
+  branch: string | undefined,
 ): Promise<T> {
   // Only a path on this origin: a stray absolute URL would carry the CSRF
   // token (and the cookie, for the same site) somewhere else.
@@ -127,6 +166,14 @@ export async function request<T>(
     }
   }
   headers["Accept"] = "application/json";
+  if (branch !== undefined) {
+    for (const name of Object.keys(headers)) {
+      if (name.toLowerCase() === "x-branch-id") {
+        delete headers[name];
+      }
+    }
+    headers["X-Branch-Id"] = branch;
+  }
   if (body !== undefined) {
     headers["Content-Type"] = "application/json";
   }

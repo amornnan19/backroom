@@ -56,6 +56,10 @@ export const gridPath =
 export const truckPath =
   "M1.5 3.75h8v7h-8zM9.5 6.5h2.6l2.4 2.5v1.75h-5M3 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0ZM10 12a1.5 1.5 0 1 0 3 0 1.5 1.5 0 0 0-3 0Z";
 
+// A stack of boxes: the stock levels.
+export const boxesPath =
+  "M1.75 8.25h5v5.5h-5zM9.25 8.25h5v5.5h-5zM5.5 2.25h5v5.5h-5z";
+
 // A folder holding a small branch: the categories tree.
 export const folderTreePath =
   "M1.75 3.25h4.25l1.25 1.5h7v8h-12.5zM4.5 7.25v3.25h3M4.5 8.75h3";
@@ -78,3 +82,4 @@ export const dashboardIcon = <Icon path={gridPath} outline />;
 export const supplierIcon = <Icon path={truckPath} outline />;
 export const categoryIcon = <Icon path={folderTreePath} outline />;
 export const productIcon = <Icon path={tagPath} outline />;
+export const stockIcon = <Icon path={boxesPath} outline />;

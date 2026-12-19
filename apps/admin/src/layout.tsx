@@ -1,13 +1,80 @@
 import { ThemedSider } from "@refinedev/antd";
-import { useGetIdentity, useLogout } from "@refinedev/core";
-import { Button, Dropdown, Layout, Skeleton, theme } from "antd";
+import {
+  useGetIdentity,
+  useGetToPath,
+  useLogout,
+  useMenu,
+  useParsed,
+} from "@refinedev/core";
+import {
+  Button,
+  Dropdown,
+  Grid,
+  Layout,
+  Menu,
+  Select,
+  Skeleton,
+  theme,
+} from "antd";
 import { useState, type ComponentProps } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 import type { Me } from "./api";
+import { branchLabel, useShellBranch } from "./branch";
 import { caretPath, Icon, userPath } from "./icons";
 
-// The header holds the user menu on the right. At narrow widths the sider's
-// menu button is placed inside it, on the left.
+// Where the branch switcher leads: the list page of the resource on screen, in
+// the chosen branch, with no query and no record (a product's edit page in
+// another branch is its list). Refine fills the route's `:branch` from `meta`.
+function BranchSwitcher() {
+  const { branches, active } = useShellBranch();
+  const { resource } = useParsed();
+  const getToPath = useGetToPath();
+  const navigate = useNavigate();
+  const screens = Grid.useBreakpoint();
+  const phone = screens.sm === false;
+
+  if (branches.length === 0) {
+    return null;
+  }
+  const only = branches[0];
+  if (branches.length === 1 && only) {
+    // The code alone on a phone, as the select shows it there.
+    return (
+      <span className="backroom-branch-label" title={branchLabel(only)}>
+        {phone ? only.code : branchLabel(only)}
+      </span>
+    );
+  }
+  function choose(code: string) {
+    const to = resource?.list
+      ? getToPath({ resource, action: "list", meta: { branch: code } })
+      : undefined;
+    // The select is controlled by the URL: when a page with unsaved changes
+    // keeps the user on it, it shows the old branch again.
+    navigate(to ?? `/b/${code}`);
+  }
+  return (
+    <Select
+      aria-label="Branch"
+      className="backroom-branch-select"
+      size={phone ? "large" : "middle"}
+      placeholder="Choose a branch"
+      value={active?.code ?? null}
+      options={branches.map((branch) => ({
+        value: branch.code,
+        label: branchLabel(branch),
+        short: branch.code,
+      }))}
+      // Closed, a phone shows the code alone; the list has the names.
+      optionLabelProp={phone ? "short" : "label"}
+      popupMatchSelectWidth={false}
+      onChange={choose}
+    />
+  );
+}
+
+// The header holds the branch switcher and the user menu on the right. At
+// narrow widths the sider's menu button is placed inside it, on the left.
 export function Header() {
   const { token } = theme.useToken();
   const { data: user, isLoading } = useGetIdentity<Me>();
@@ -23,6 +90,7 @@ export function Header() {
         display: "flex",
         alignItems: "center",
         justifyContent: "flex-end",
+        gap: 12,
         backgroundColor: token.colorBgContainer,
         borderBottom: `1px solid ${token.colorBorderSecondary}`,
       }}
@@ -30,44 +98,63 @@ export function Header() {
       {isLoading ? (
         <Skeleton.Button active size="small" />
       ) : (
-        <Dropdown
-          trigger={["click"]}
-          open={open}
-          onOpenChange={setOpen}
-          overlayClassName="backroom-user-menu-popup"
-          menu={{
-            items: [
-              {
-                key: "profile",
-                label: <Link to="/profile">Profile</Link>,
-              },
-              { key: "logout", label: "Sign out", onClick: () => logout() },
-            ],
-          }}
-        >
-          <Button
-            type="text"
-            className="backroom-user-menu"
-            aria-label={`Account menu, ${name}`}
-            aria-haspopup="menu"
-            aria-expanded={open}
+        <>
+          <BranchSwitcher />
+          <Dropdown
+            trigger={["click"]}
+            open={open}
+            onOpenChange={setOpen}
+            overlayClassName="backroom-user-menu-popup"
+            menu={{
+              items: [
+                {
+                  key: "profile",
+                  label: <Link to="/profile">Profile</Link>,
+                },
+                { key: "logout", label: "Sign out", onClick: () => logout() },
+              ],
+            }}
           >
-            <Icon path={userPath} />
-            <span className="backroom-user-name">{name}</span>
-            <Icon path={caretPath} />
-          </Button>
-        </Dropdown>
+            <Button
+              type="text"
+              className="backroom-user-menu"
+              aria-label={`Account menu, ${name}`}
+              aria-haspopup="menu"
+              aria-expanded={open}
+            >
+              <Icon path={userPath} />
+              <span className="backroom-user-name">{name}</span>
+              <Icon path={caretPath} />
+            </Button>
+          </Dropdown>
+        </>
       )}
     </Layout.Header>
   );
 }
 
 // The header menu is the one place to sign out, so the sider's own `Logout`
-// item is left out and only the resource items are drawn.
+// item is left out. The items are drawn here too: `ThemedSider` links each to
+// the resource's route as written (`/b/:branch/products`), while `useMenu`
+// fills the route's parameters in. They lead to the branch the page is in; on
+// a page outside any branch (the profile) to the default one.
 export function Sider(props: ComponentProps<typeof ThemedSider>) {
+  const { fallback } = useShellBranch();
+  const meta = fallback ? { branch: fallback.code } : {};
+  const { menuItems } = useMenu({ meta });
   return (
     <div className="backroom-sider">
-      <ThemedSider {...props} render={({ items }) => items} />
+      <ThemedSider
+        {...props}
+        meta={meta}
+        render={() =>
+          menuItems.map((item) => (
+            <Menu.Item key={item.key} icon={item.icon}>
+              <Link to={item.route ?? ""}>{item.label}</Link>
+            </Menu.Item>
+          ))
+        }
+      />
     </div>
   );
 }

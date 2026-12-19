@@ -133,7 +133,7 @@ describe("App", () => {
     renderAt("/");
 
     const menu = await screen.findByRole("menu");
-    expect(within(menu).getByText("Dashboard")).toBeInTheDocument();
+    expect(await within(menu).findByText("Dashboard")).toBeInTheDocument();
     expect(within(menu).queryByText("Dashboards")).not.toBeInTheDocument();
   });
 
@@ -187,7 +187,7 @@ describe("App", () => {
       expect(
         await screen.findByRole("heading", { name: "Dashboard" }),
       ).toBeInTheDocument();
-      expect(location()).toBe("/");
+      expect(location()).toBe("/b/BKK");
     });
 
     it.each([
@@ -213,7 +213,7 @@ describe("App", () => {
         expect(
           await screen.findByRole("heading", { name: "Dashboard" }),
         ).toBeInTheDocument();
-        expect(location()).toBe("/");
+        expect(location()).toBe("/b/BKK");
       },
     );
 
@@ -364,7 +364,7 @@ describe("App", () => {
       expect(
         await screen.findByRole("heading", { name: "Dashboard" }),
       ).toBeInTheDocument();
-      expect(location()).toBe("/");
+      expect(location()).toBe("/b/BKK");
       expect(
         await within(screen.getByRole("banner")).findByRole("button", {
           name: `Account menu, ${user.name}`,

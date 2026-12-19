@@ -110,7 +110,7 @@ describe("products list", () => {
       "3",
     ]);
     const link = screen.getByRole("link", { name: "Basic T-Shirt" });
-    expect(link).toHaveAttribute("href", `/products/${prod.tshirt}/edit`);
+    expect(link).toHaveAttribute("href", `/b/BKK/products/${prod.tshirt}/edit`);
     expect(listCalls(api)[0]!.get("sort")).toBe("name");
     expect(listCalls(api)[0]!.get("per_page")).toBe("20");
   });
@@ -121,10 +121,10 @@ describe("products list", () => {
     const menu = within(screen.getByRole("menu"));
     expect(
       menu.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["Dashboard", "Categories", "Products", "Suppliers"]);
+    ).toEqual(["Dashboard", "Categories", "Products", "Stock", "Suppliers"]);
     expect(menu.getByRole("link", { name: "Products" })).toHaveAttribute(
       "href",
-      "/products",
+      "/b/BKK/products",
     );
   });
 
@@ -144,7 +144,7 @@ describe("products list", () => {
 
     fireEvent.click(screen.getByRole("link", { name: "Basic T-Shirt" }));
     await screen.findByRole("heading", { name: "Basic T-Shirt" });
-    expect(location()).toBe(`/products/${prod.tshirt}/edit`);
+    expect(location()).toBe(`/b/BKK/products/${prod.tshirt}/edit`);
   });
 
   it("opens the form for a new product from New product", async () => {
@@ -152,7 +152,7 @@ describe("products list", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "New product" }));
     await screen.findByRole("heading", { name: "New product" });
-    expect(location()).toBe("/products/new");
+    expect(location()).toBe("/b/BKK/products/new");
   });
 
   describe("search", () => {
@@ -905,7 +905,7 @@ describe("products list", () => {
       expect(within(card).getByText(/^Updated/)).toBeVisible();
       expect(
         within(card).getByRole("link", { name: "Edit Basic T-Shirt" }),
-      ).toHaveAttribute("href", `/products/${prod.tshirt}/edit`);
+      ).toHaveAttribute("href", `/b/BKK/products/${prod.tshirt}/edit`);
       expect(
         within(card).queryByRole("button", { name: /^Delete/ }),
       ).toBeNull();

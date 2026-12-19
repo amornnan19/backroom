@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   screen,
@@ -313,9 +314,13 @@ describe("new product", () => {
     it("stops at 50 variants and says why", async () => {
       await openCreate(api);
       const add = screen.getByRole("button", { name: "Add variant" });
-      for (let i = 1; i < 50; i++) {
-        fireEvent.click(add);
-      }
+      // One batch: a click of its own redraws every row, and forty-nine of
+      // those took twelve seconds here and timed out on a busy machine.
+      act(() => {
+        for (let i = 1; i < 50; i++) {
+          add.click();
+        }
+      });
 
       // Fifty rows of fields are slow to draw on a busy machine.
       await waitFor(
@@ -383,7 +388,7 @@ describe("new product", () => {
       });
       expect(await screen.findByText("Product created.")).toBeInTheDocument();
       await screen.findByRole("heading", { name: "Polo Shirt" });
-      expect(location()).toMatch(/^\/products\/[0-9a-f-]{36}\/edit$/);
+      expect(location()).toMatch(/^\/b\/BKK\/products\/[0-9a-f-]{36}\/edit$/);
       expect(api.state.products.at(-1)!.name).toBe("Polo Shirt");
       // No question was asked on the way out of a form that was saved.
       expect(window.confirm).not.toHaveBeenCalled();
@@ -411,7 +416,7 @@ describe("new product", () => {
 
       expect(await screen.findByText("Already exists.")).toBeInTheDocument();
       expect(box("SKU")).toHaveAttribute("aria-invalid", "true");
-      expect(location()).toBe("/products/new");
+      expect(location()).toBe("/b/BKK/products/new");
       // The user's input is kept.
       expect(box("Name")).toHaveValue("Polo Shirt");
       // Changing the SKU takes the message away.
@@ -494,7 +499,7 @@ describe("new product", () => {
         ),
       ).toBeInTheDocument();
       expect(box("Name")).toHaveValue("Polo Shirt");
-      expect(location()).toBe("/products/new");
+      expect(location()).toBe("/b/BKK/products/new");
     });
 
     it("shows the API's message for a 403", async () => {
@@ -519,7 +524,7 @@ describe("new product", () => {
       await screen.findByRole("button", { name: "Sign in" });
       expect(window.confirm).not.toHaveBeenCalled();
       expect(location()).toMatch(
-        /^\/login\?reason=expired&to=%2Fproducts%2Fnew/,
+        /^\/login\?reason=expired&to=%2Fb%2FBKK%2Fproducts%2Fnew/,
       );
     });
   });
@@ -533,7 +538,7 @@ describe("new product", () => {
       fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
       expect(window.confirm).toHaveBeenCalledTimes(1);
-      expect(location()).toBe("/products/new");
+      expect(location()).toBe("/b/BKK/products/new");
       expect(box("Name")).toHaveValue("Half done");
     });
 
@@ -545,7 +550,7 @@ describe("new product", () => {
 
       await screen.findByRole("heading", { name: "Products" });
       expect(window.confirm).toHaveBeenCalledTimes(1);
-      expect(location()).toMatch(/^\/products(\?|$)/);
+      expect(location()).toMatch(/^\/b\/BKK\/products(\?|$)/);
     });
 
     it("does not ask when nothing was typed", async () => {

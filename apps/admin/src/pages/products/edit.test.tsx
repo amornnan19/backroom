@@ -148,7 +148,7 @@ describe("edit product", () => {
       ).toBeInTheDocument();
       expect(
         screen.getByRole("link", { name: "Back to products" }),
-      ).toHaveAttribute("href", "/products");
+      ).toHaveAttribute("href", "/b/BKK/products");
     });
 
     it("says the product could not be loaded, and loads it on Retry", async () => {
@@ -817,7 +817,7 @@ describe("edit product", () => {
       expect(window.confirm).not.toHaveBeenCalled();
       expect(location()).toMatch(
         new RegExp(
-          `^/login\\?reason=expired&to=%2Fproducts%2F${oxford}%2Fedit`,
+          `^/login\\?reason=expired&to=%2Fb%2FBKK%2Fproducts%2F${oxford}%2Fedit`,
         ),
       );
     });
@@ -867,7 +867,7 @@ describe("edit product", () => {
       leave();
 
       expect(window.confirm).toHaveBeenCalledTimes(1);
-      expect(location()).toBe(`/products/${oxford}/edit`);
+      expect(location()).toBe(`/b/BKK/products/${oxford}/edit`);
       expect(box("Name")).toHaveValue("Unsaved");
     });
 

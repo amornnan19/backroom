@@ -8,6 +8,8 @@ configure({ asyncUtilTimeout: 5000 });
 
 afterEach(() => {
   cleanup();
+  // The branch the user was last in is remembered here (`src/branch.tsx`).
+  window.localStorage.clear();
 });
 
 // Ant Design's responsive hooks call matchMedia, and jsdom's own does not

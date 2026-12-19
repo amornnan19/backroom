@@ -25,12 +25,15 @@ import {
   categoryIcon,
   dashboardIcon,
   productIcon,
+  stockIcon,
   supplierIcon,
 } from "./icons";
+import { BranchGate, LegacyRedirect, OutsideBranch } from "./branch";
 import { CategoriesPage } from "./pages/categories";
 import { ProductCreatePage } from "./pages/products/create";
 import { ProductEditPage } from "./pages/products/edit";
 import { ProductListPage } from "./pages/products/list";
+import { StockListPage } from "./pages/stock/list";
 import { SupplierListPage } from "./pages/suppliers/list";
 import { authProvider, registerDataCache } from "./providers/auth-provider";
 import {
@@ -58,6 +61,15 @@ function createQueryClient() {
   });
 }
 
+const legacyPaths = [
+  "/",
+  "/categories",
+  "/products",
+  "/products/new",
+  "/products/:id/edit",
+  "/suppliers",
+];
+
 export default function App() {
   const [queryClient] = useState(createQueryClient);
   useEffect(() => {
@@ -66,7 +78,12 @@ export default function App() {
   }, [queryClient]);
 
   return (
-    <BrowserRouter>
+    // Navigations are not transitions. `BranchGate` sets the active branch and
+    // empties the cache while it renders; as a transition that render ran
+    // while the previous branch's page was still on screen, which then
+    // refetched with the new branch's header and showed its rows under the old
+    // branch's name.
+    <BrowserRouter useTransitions={false}>
       <ConfigProvider theme={RefineThemes.Blue}>
         <AntdApp>
           <Refine
@@ -77,24 +94,29 @@ export default function App() {
             resources={[
               {
                 name: "dashboard",
-                list: "/",
+                list: "/b/:branch",
                 meta: { label: "Dashboard", icon: dashboardIcon },
               },
               {
                 name: "categories",
-                list: "/categories",
+                list: "/b/:branch/categories",
                 meta: { label: "Categories", icon: categoryIcon },
               },
               {
                 name: "products",
-                list: "/products",
-                create: "/products/new",
-                edit: "/products/:id/edit",
+                list: "/b/:branch/products",
+                create: "/b/:branch/products/new",
+                edit: "/b/:branch/products/:id/edit",
                 meta: { label: "Products", icon: productIcon },
               },
               {
+                name: "stock-levels",
+                list: "/b/:branch/stock",
+                meta: { label: "Stock", icon: stockIcon },
+              },
+              {
                 name: "suppliers",
-                list: "/suppliers",
+                list: "/b/:branch/suppliers",
                 meta: { label: "Suppliers", icon: supplierIcon },
               },
             ]}
@@ -116,16 +138,31 @@ export default function App() {
                   </RequireAuth>
                 }
               >
-                <Route index element={<DashboardPage />} />
-                <Route path="/categories" element={<CategoriesPage />} />
-                <Route path="/products" element={<ProductListPage />} />
-                <Route path="/products/new" element={<ProductCreatePage />} />
+                <Route path="/b/:branch" element={<BranchGate />}>
+                  <Route index element={<DashboardPage />} />
+                  <Route path="categories" element={<CategoriesPage />} />
+                  <Route path="products" element={<ProductListPage />} />
+                  <Route path="products/new" element={<ProductCreatePage />} />
+                  <Route
+                    path="products/:id/edit"
+                    element={<ProductEditPage />}
+                  />
+                  <Route path="stock" element={<StockListPage />} />
+                  <Route path="suppliers" element={<SupplierListPage />} />
+                  <Route path="*" element={<ErrorComponent />} />
+                </Route>
                 <Route
-                  path="/products/:id/edit"
-                  element={<ProductEditPage />}
+                  path="/profile"
+                  element={
+                    <OutsideBranch>
+                      <ProfilePage />
+                    </OutsideBranch>
+                  }
                 />
-                <Route path="/suppliers" element={<SupplierListPage />} />
-                <Route path="/profile" element={<ProfilePage />} />
+                {/* Addresses from before the branch was in the URL. */}
+                {legacyPaths.map((path) => (
+                  <Route key={path} path={path} element={<LegacyRedirect />} />
+                ))}
                 <Route path="*" element={<ErrorComponent />} />
               </Route>
               <Route
