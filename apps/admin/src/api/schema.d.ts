@@ -651,6 +651,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/stock-levels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List stock levels of the active branch
+         * @description Tenant-scoped: only the levels of the branch in `X-Branch-Id` are
+         *     listed, whatever the filters. Page mode (`page`, `per_page`, `sort`,
+         *     `filters`) answers `{data, total}`; the default order is
+         *     `variant.sku`. Cursor mode (`cursor`, `per_page`) answers `{data,
+         *     next_cursor}`, newest id first. `ids` (many mode) answers `{data}` with
+         *     exactly those levels of the branch, ordered by id; an id of another
+         *     branch is left out. Sortable and filterable: `variant.sku`,
+         *     `variant.name`, `product.name`, `on_hand`, `reserved`, `updated_at`.
+         *     Any signed-in staff member of the branch may call it for now; roles
+         *     come with the permissions work.
+         */
+        get: operations["listStockLevels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/stock-levels/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The stock level's id (uuid, the 36-character form). */
+                id: components["parameters"]["StockLevelId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one stock level of the active branch
+         * @description A level of another branch is a 404, never a 403. A malformed id is a
+         *     404 too, since no such record can exist.
+         */
+        get: operations["getStockLevel"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -798,6 +851,51 @@ export interface components {
         /** @description Many mode (`ids`). */
         SupplierMany: {
             data: components["schemas"]["Supplier"][];
+        };
+        StockLevelRef: {
+            /** Format: uuid */
+            id: string;
+            sku: string;
+            name: string;
+        };
+        StockLevel: {
+            /** Format: uuid */
+            id: string;
+            variant: components["schemas"]["StockLevelRef"];
+            product: components["schemas"]["StockLevelRef"];
+            /** Format: int32 */
+            on_hand: number;
+            /** Format: int32 */
+            reserved: number;
+            /**
+             * Format: int32
+             * @description `on_hand` minus `reserved`.
+             */
+            available: number;
+            /** Format: int32 */
+            version: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        StockLevelResponse: {
+            data: components["schemas"]["StockLevel"];
+        };
+        /** @description Page mode. */
+        StockLevelList: {
+            data: components["schemas"]["StockLevel"][];
+            total: number;
+        };
+        /** @description Cursor mode. */
+        StockLevelCursorList: {
+            data: components["schemas"]["StockLevel"][];
+            /** @description Pass it as `cursor` for the next page; `null` on the last page. */
+            next_cursor: string | null;
+        };
+        /** @description Many mode (`ids`). */
+        StockLevelMany: {
+            data: components["schemas"]["StockLevel"][];
         };
         SupplierCreate: {
             /** @description Required, 1 to 200 characters after trimming. */
@@ -1218,6 +1316,33 @@ export interface components {
             };
         };
         /**
+         * @description `X-Branch-Id` is missing, empty, not a uuid in its 36-character form,
+         *     or sent more than once.
+         */
+        InvalidBranchHeader: {
+            headers: {
+                "X-Request-Id": components["headers"]["RequestId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description The staff member cannot use the branch in `X-Branch-Id`: it does not
+         *     exist, is inactive, or is not assigned to them. The answer is the same
+         *     for the three, so it does not reveal which branches exist.
+         */
+        NoBranchAccess: {
+            headers: {
+                "X-Request-Id": components["headers"]["RequestId"];
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
          * @description The path is not served, or the record does not exist or belongs to
          *     another branch.
          */
@@ -1365,6 +1490,8 @@ export interface components {
          *     presented.
          */
         CsrfToken: string;
+        /** @description The stock level's id (uuid, the 36-character form). */
+        StockLevelId: string;
         /** @description The supplier's id (uuid, the 36-character form). */
         SupplierId: string;
         /** @description The category's id (uuid, the 36-character form). */
@@ -1375,8 +1502,9 @@ export interface components {
         UploadId: string;
         /**
          * @description The active branch (uuid, the 36-character form). A branch the staff
-         *     member does not belong to, or an inactive one, is 403; a missing or
-         *     malformed header is 422 on `X-Branch-Id`.
+         *     member does not belong to, or an inactive or unknown one, is 403. On a
+         *     tenant-scoped route a missing, malformed or repeated header is 400;
+         *     `getPermissions` answers 422 on `X-Branch-Id` instead.
          */
         BranchId: string;
     };
@@ -1582,8 +1710,9 @@ export interface operations {
             header: {
                 /**
                  * @description The active branch (uuid, the 36-character form). A branch the staff
-                 *     member does not belong to, or an inactive one, is 403; a missing or
-                 *     malformed header is 422 on `X-Branch-Id`.
+                 *     member does not belong to, or an inactive or unknown one, is 403. On a
+                 *     tenant-scoped route a missing, malformed or repeated header is 400;
+                 *     `getPermissions` answers 422 on `X-Branch-Id` instead.
                  */
                 "X-Branch-Id": components["parameters"]["BranchId"];
             };
@@ -2606,6 +2735,114 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            405: components["responses"]["MethodNotAllowed"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    listStockLevels: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Page number, from 1 (default 1), page mode only. `(page - 1) * per_page`
+                 *     above 100000 is a 422: page deeper through filters or the cursor.
+                 */
+                page?: components["parameters"]["Page"];
+                /** @description Rows per page, 1 to 100 (default 20). `0` is not allowed. */
+                per_page?: components["parameters"]["PerPage"];
+                /**
+                 * @description Page mode only. Comma-separated fields, `-` prefix for descending, for
+                 *     example `-created_at,name`. At most 3 keys, each sortable for the
+                 *     resource, no repeats. The id is always the last key, so pages never
+                 *     overlap.
+                 */
+                sort?: components["parameters"]["Sort"];
+                /**
+                 * @description The JSON of Refine's `CrudFilters` array, URL-encoded. At most 8192
+                 *     bytes, groups nested at most 3 deep, at most 20 conditions, string
+                 *     values at most 200 characters, `in`/`nin` lists of 1 to 100 items, no
+                 *     empty group, no keys other than `field`, `operator` and `value`. The top
+                 *     level is AND. Each resource declares which fields and operators it
+                 *     accepts; anything else is a 422 on `filters`.
+                 */
+                filters?: components["parameters"]["Filters"];
+                /**
+                 * @description Cursor mode (infinite scroll), only on resources that allow it. Opaque,
+                 *     at most 128 characters; empty or absent for the first page. Cursor mode
+                 *     takes `per_page` and `filters`, not `sort` or `page`, and has no total.
+                 */
+                cursor?: components["parameters"]["Cursor"];
+                /**
+                 * @description Many mode (`getMany`): 1 to 100 comma-separated uuids, duplicates
+                 *     removed; no other list parameter. Rows come back ordered by id.
+                 */
+                ids?: components["parameters"]["Ids"];
+            };
+            header: {
+                /**
+                 * @description The active branch (uuid, the 36-character form). A branch the staff
+                 *     member does not belong to, or an inactive or unknown one, is 403. On a
+                 *     tenant-scoped route a missing, malformed or repeated header is 400;
+                 *     `getPermissions` answers 422 on `X-Branch-Id` instead.
+                 */
+                "X-Branch-Id": components["parameters"]["BranchId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page with the total, a cursor page, or the levels asked for by `ids`. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockLevelList"] | components["schemas"]["StockLevelCursorList"] | components["schemas"]["StockLevelMany"];
+                };
+            };
+            400: components["responses"]["InvalidBranchHeader"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["NoBranchAccess"];
+            405: components["responses"]["MethodNotAllowed"];
+            422: components["responses"]["Validation"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getStockLevel: {
+        parameters: {
+            query?: never;
+            header: {
+                /**
+                 * @description The active branch (uuid, the 36-character form). A branch the staff
+                 *     member does not belong to, or an inactive or unknown one, is 403. On a
+                 *     tenant-scoped route a missing, malformed or repeated header is 400;
+                 *     `getPermissions` answers 422 on `X-Branch-Id` instead.
+                 */
+                "X-Branch-Id": components["parameters"]["BranchId"];
+            };
+            path: {
+                /** @description The stock level's id (uuid, the 36-character form). */
+                id: components["parameters"]["StockLevelId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stock level. */
+            200: {
+                headers: {
+                    "X-Request-Id": components["headers"]["RequestId"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockLevelResponse"];
+                };
+            };
+            400: components["responses"]["InvalidBranchHeader"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["NoBranchAccess"];
             404: components["responses"]["NotFound"];
             405: components["responses"]["MethodNotAllowed"];
             503: components["responses"]["ServiceUnavailable"];
