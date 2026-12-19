@@ -14,6 +14,7 @@ import type {
   ProductVariant,
   Role,
   StockLevel,
+  StockMovement,
   Supplier,
 } from "../api";
 
@@ -130,6 +131,55 @@ export function seedStock(): StockRow[] {
     row(4, branch.cnx, "TS-BASIC-M", "M", "Basic T-Shirt", 40, 5),
     row(5, branch.cnx, "BG-TOTE-ONE", "One size", "Canvas Tote", 9, 0),
   ];
+}
+
+// A ledger row and the branch it belongs to.
+export type MovementRow = StockMovement & { branch_id: string };
+
+function movementId(n: number): string {
+  return `0194a8f0-0000-7000-8000-${(0x700000 + n).toString(16).padStart(12, "0")}`;
+}
+
+const reasonCycle: StockMovement["reason"][] = [
+  "purchase",
+  "sale",
+  "return",
+  "adjustment",
+  "transfer",
+];
+
+// The ledger the fake API starts with: 45 movements in Bangkok (3 pages of 20,
+// 20 and 5), the newest first by id, over its three variants, and 2 in Chiang
+// Mai. Movement 1 is the oldest. Every 4th has no staff member and every 3rd
+// no note.
+export function seedMovements(): MovementRow[] {
+  const bkkLevels = seedStock().filter((row) => row.branch_id === branch.bkk);
+  const make = (
+    n: number,
+    branch_id: string,
+    level: StockRow,
+    reason: StockMovement["reason"],
+  ): MovementRow => ({
+    id: movementId(n),
+    branch_id,
+    created_at: `2026-12-${String(1 + Math.floor(n / 4)).padStart(2, "0")}T${String(8 + (n % 10)).padStart(2, "0")}:00:00Z`,
+    variant: level.variant,
+    product: level.product,
+    delta: reason === "sale" ? -n : n,
+    reason,
+    order_id: null,
+    purchase_order_id: null,
+    staff: n % 4 === 0 ? null : { id: user.id, name: user.name },
+    note: n % 3 === 0 ? null : `Movement number ${n}`,
+  });
+  const rows: MovementRow[] = [];
+  for (let n = 1; n <= 45; n++) {
+    rows.push(make(n, branch.bkk, bkkLevels[n % 3]!, reasonCycle[n % 5]!));
+  }
+  const cnx = seedStock().filter((row) => row.branch_id === branch.cnx);
+  rows.push(make(46, branch.cnx, cnx[0]!, "purchase"));
+  rows.push(make(47, branch.cnx, cnx[1]!, "sale"));
+  return rows;
 }
 
 export function seedSuppliers(): Supplier[] {
@@ -629,6 +679,8 @@ export function installFakeApi({ signedIn = false } = {}) {
     // The branches the signed-in user belongs to.
     branches: [bkk, cnx] as MeBranch[],
     stock: seedStock(),
+    movements: seedMovements(),
+    movementSeq: 100,
     suppliers: seedSuppliers(),
     categories: seedCategories(),
     productCounts: seedProductCounts(),
@@ -1139,6 +1191,8 @@ export function installFakeApi({ signedIn = false } = {}) {
     }
     const valueOf = (row: StockRow, field: string): string | number => {
       switch (field) {
+        case "variant.id":
+          return row.variant.id;
         case "variant.sku":
           return row.variant.sku;
         case "variant.name":
@@ -1166,6 +1220,13 @@ export function installFakeApi({ signedIn = false } = {}) {
         return cond.operator === "or"
           ? parts.some((part) => matches(row, part))
           : parts.every((part) => matches(row, part));
+      }
+      if (cond.field === "variant.id") {
+        // Only `eq`, as the API allows.
+        if (cond.operator !== "eq") {
+          throw new Error(cond.operator);
+        }
+        return row.variant.id === cond.value;
       }
       return String(valueOf(row, cond.field ?? ""))
         .toLowerCase()
@@ -1202,6 +1263,192 @@ export function installFakeApi({ signedIn = false } = {}) {
     return json(200, {
       data: rows.slice((page - 1) * perPage, page * perPage).map(present),
       total: rows.length,
+    });
+  };
+
+  // The movements list and the adjustments endpoint as the API serves them
+  // (apps/api/internal/stock): tenant-scoped like the levels, the ledger in
+  // cursor mode only (newest id first, `cursor=` is the first page, `sort` and
+  // `page` are a 422), filters `variant.id` (eq), `variant.sku` and
+  // `product.name` (contains, in `or` groups), `reason` (in); an adjustment
+  // with the API's refusals, which write a movement and move the level.
+  const ledgerApi = (call: Call): Response | undefined => {
+    const url = new URL(call.path, "http://fake.test");
+    const adjusting = url.pathname === "/api/v1/stock-adjustments";
+    if (!adjusting && url.pathname !== "/api/v1/stock-movements") {
+      return undefined;
+    }
+    if (!state.signedIn) {
+      return apiError(401, "authentication required");
+    }
+    const header = call.headers.get("X-Branch-Id");
+    if (header === null || header === "") {
+      return apiError(400, "X-Branch-Id header is required");
+    }
+    if (!/^[0-9a-f-]{36}$/.test(header)) {
+      return apiError(400, "X-Branch-Id header is not valid");
+    }
+    if (!state.branches.some((b) => b.id === header)) {
+      return apiError(403, "no access to this branch");
+    }
+    if (call.method !== "GET" && !csrfOk(call)) {
+      return apiError(403, "invalid csrf token");
+    }
+    const presentMovement = (row: MovementRow): StockMovement => {
+      const movement: Partial<MovementRow> = { ...row };
+      delete movement.branch_id;
+      return movement as StockMovement;
+    };
+
+    if (adjusting) {
+      if (call.method !== "POST") {
+        return apiError(405, "method not allowed");
+      }
+      if (
+        !(state.heldByBranch[header] ?? state.held).includes("stock:adjust")
+      ) {
+        return apiError(403, "forbidden");
+      }
+      const body = (call.body ?? {}) as {
+        variant_id?: string;
+        delta?: number;
+        note?: string;
+      };
+      const errors: Record<string, string[]> = {};
+      const note = (body.note ?? "").trim();
+      if (typeof body.delta !== "number" || !Number.isInteger(body.delta)) {
+        errors["delta"] = ["is required"];
+      } else if (body.delta === 0) {
+        errors["delta"] = ["must not be zero"];
+      } else if (Math.abs(body.delta) > 1_000_000) {
+        errors["delta"] = ["is too large"];
+      }
+      if (note === "") {
+        errors["note"] = ["is required"];
+      } else if ([...note].length > 500) {
+        errors["note"] = ["must be at most 500 characters"];
+      }
+      const known = state.stock.find((r) => r.variant.id === body.variant_id);
+      if (Object.keys(errors).length > 0) {
+        return apiError(422, "Validation failed", errors);
+      }
+      if (!known) {
+        return apiError(422, "Validation failed", {
+          variant_id: ["does not exist"],
+        });
+      }
+      const delta = body.delta as number;
+      let level = state.stock.find(
+        (r) => r.branch_id === header && r.variant.id === body.variant_id,
+      );
+      if (!level) {
+        level = {
+          ...known,
+          id: `0194a8f0-0000-7000-8000-0000000009${state.stock.length.toString(16).padStart(2, "0")}`,
+          branch_id: header,
+          on_hand: 0,
+          reserved: 0,
+          available: 0,
+        };
+        state.stock.push(level);
+      }
+      const next = level.on_hand + delta;
+      const refuse = (message: string) =>
+        apiError(422, "Validation failed", { delta: [message] });
+      if (next < 0) {
+        return refuse("would make stock negative");
+      }
+      if (next < level.reserved) {
+        return refuse("would go below reserved stock");
+      }
+      if (next > 2_147_483_647) {
+        return refuse("would make stock too large");
+      }
+      const now = new Date().toISOString();
+      level.on_hand = next;
+      level.available = next - level.reserved;
+      level.version += 1;
+      level.updated_at = now;
+      state.movementSeq += 1;
+      const movement: MovementRow = {
+        id: movementId(state.movementSeq),
+        branch_id: header,
+        created_at: now,
+        variant: level.variant,
+        product: level.product,
+        delta,
+        reason: "adjustment",
+        order_id: null,
+        purchase_order_id: null,
+        staff: { id: user.id, name: state.name },
+        note,
+      };
+      state.movements.push(movement);
+      const shown: Partial<StockRow> = { ...level };
+      delete shown.branch_id;
+      return json(201, {
+        data: {
+          movement: presentMovement(movement),
+          level: shown as StockLevel,
+        },
+      });
+    }
+
+    if (call.method !== "GET") {
+      return apiError(405, "method not allowed");
+    }
+    const params = url.searchParams;
+    if (!params.has("cursor")) {
+      return apiError(422, "Validation failed", { cursor: ["is required"] });
+    }
+    if (params.has("sort") || params.has("page")) {
+      return apiError(422, "Validation failed", { cursor: ["unknown field"] });
+    }
+    type Cond = { field?: string; operator: string; value: unknown };
+    const matches = (row: MovementRow, cond: Cond): boolean => {
+      if (cond.operator === "or" || cond.operator === "and") {
+        const parts = cond.value as Cond[];
+        return cond.operator === "or"
+          ? parts.some((part) => matches(row, part))
+          : parts.every((part) => matches(row, part));
+      }
+      const text = (value: string) =>
+        value.toLowerCase().includes(String(cond.value).toLowerCase());
+      switch (cond.field) {
+        case "variant.id":
+          return row.variant.id === cond.value;
+        case "variant.sku":
+          return text(row.variant.sku);
+        case "product.name":
+          return text(row.product.name);
+        case "reason":
+          return (cond.value as string[]).includes(row.reason);
+        default:
+          throw new Error(String(cond.field));
+      }
+    };
+    let rows = state.movements.filter((row) => row.branch_id === header);
+    try {
+      const filters = JSON.parse(params.get("filters") ?? "[]") as Cond[];
+      rows = rows.filter((row) => filters.every((cond) => matches(row, cond)));
+    } catch {
+      return apiError(422, "Validation failed", { filters: ["unknown field"] });
+    }
+    rows.sort((a, b) => b.id.localeCompare(a.id));
+    const cursor = params.get("cursor") ?? "";
+    if (cursor !== "") {
+      if (!cursor.startsWith("after:")) {
+        return apiError(422, "Validation failed", { cursor: ["is invalid"] });
+      }
+      const after = cursor.slice("after:".length);
+      rows = rows.filter((row) => row.id.localeCompare(after) < 0);
+    }
+    const perPage = Number(params.get("per_page") ?? 20);
+    const page = rows.slice(0, perPage);
+    return json(200, {
+      data: page.map(presentMovement),
+      next_cursor:
+        rows.length > perPage ? `after:${page[page.length - 1]!.id}` : null,
     });
   };
 
@@ -2728,6 +2975,7 @@ export function installFakeApi({ signedIn = false } = {}) {
       rolesApi(call) ??
       staffApi(call) ??
       stockApi(call) ??
+      ledgerApi(call) ??
       categoriesApi(call) ??
       uploadsApi(call) ??
       productsApi(call) ??

@@ -243,6 +243,14 @@ repeat. The repository is public: no real credentials or personal data, and
   trigger: rc-dropdown handles Tab and Escape on `window`.
 - A disabled control says why inside itself (a second line in a menu item),
   not in a tooltip: a touch user cannot hover.
+- A request that is not idempotent (a stock adjustment) is guarded against a
+  second submit by a ref set synchronously before it starts; component state
+  is not enough (a click in the next task got through), and its test clicks
+  in two separate tasks. A success closes at once from the response and
+  re-reads in the background: never await a re-read while the user is locked
+  in a modal.
+- A table whose rows arrive page by page has fixed column widths, so loading
+  more never reshapes rows the user is reading.
 - While a change is pending, the controls that would start a conflicting one
   are disabled and show it; nothing the user does is discarded silently.
 - A page that turns on Refine's unsaved-changes warning turns it off as soon

@@ -81,6 +81,7 @@ describe("stock", () => {
       "Reserved",
       "Available",
       "Updated",
+      "Actions",
     ]);
     expect(skus()).toEqual(["JE-SLIM-32", "TS-BASIC-L", "TS-BASIC-M"]);
     const cells = within(
@@ -140,6 +141,26 @@ describe("stock", () => {
 
     await screen.findByText("TS-BASIC-M");
     expect(location()).toMatch(/^\/b\/BKK\/stock(\?|$)/);
+  });
+
+  it("keeps Stock selected in the menu on every page of the stock group", async () => {
+    const selected = () =>
+      within(screen.getByRole("menu"))
+        .getAllByRole("menuitem")
+        .filter((item) => item.classList.contains("ant-menu-item-selected"))
+        .map((item) => item.textContent);
+
+    for (const path of [
+      "/b/BKK/stock",
+      "/b/BKK/stock/movements",
+      "/b/BKK/stock/movements?reason=sale",
+    ]) {
+      renderAt(path);
+      await screen.findByRole("heading", { name: "Stock" });
+      await within(screen.getByRole("menu")).findByText("Stock");
+      expect(selected(), path).toEqual(["Stock"]);
+      cleanup();
+    }
   });
 
   it("has one main landmark holding one page heading", async () => {

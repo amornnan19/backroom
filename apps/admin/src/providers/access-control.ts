@@ -30,6 +30,7 @@ const resources: Record<
 > = {
   dashboard: { permission: "dashboard", scope: "branch" },
   "stock-levels": { permission: "stock", scope: "branch" },
+  "stock-movements": { permission: "stock", scope: "branch" },
   stock: { permission: "stock", scope: "branch" },
   products: { permission: "products", scope: "global" },
   categories: { permission: "categories", scope: "global" },
