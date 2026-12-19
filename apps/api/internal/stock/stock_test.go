@@ -313,6 +313,39 @@ func TestDefaultSortIsVariantSKU(t *testing.T) {
 	}
 }
 
+func TestFilterByVariantIDStaysInTheActiveBranch(t *testing.T) {
+	e := newEnv(t)
+	all := e.list("/api/v1/stock-levels?per_page=100", bkk)
+	if len(all.Data) == 0 {
+		t.Fatal("the seed should give the branch some stock")
+	}
+	want := all.Data[0]
+	filter := func(id string) string {
+		return "/api/v1/stock-levels?per_page=1&filters=" + url.QueryEscape(`[{"field":"variant.id","operator":"eq","value":"`+id+`"}]`)
+	}
+	p := e.list(filter(want.Variant.ID), bkk)
+	if len(p.Data) != 1 || p.Data[0].ID != want.ID || p.Data[0].Variant.SKU != want.Variant.SKU {
+		t.Errorf("filter by variant.id: %+v, want level %s", p.Data, want.ID)
+	}
+	// The seed gives both branches a level of every variant: each branch
+	// still answers only with its own level of it.
+	in := e.list(filter(want.Variant.ID), cnx)
+	if len(in.Data) != 1 || in.Data[0].ID == want.ID || in.Data[0].Variant.ID != want.Variant.ID {
+		t.Errorf("the same variant under the other branch: %+v, want that branch's own level, not %s", in.Data, want.ID)
+	}
+	for _, f := range []string{
+		`[{"field":"variant.id","operator":"in","value":["` + want.Variant.ID + `"]}]`,
+		`[{"field":"variant.id","operator":"contains","value":"` + want.Variant.ID + `"}]`,
+	} {
+		if status, body := e.get("/api/v1/stock-levels?filters="+url.QueryEscape(f), bkk); status != 422 {
+			t.Errorf("%s: %d %s, want 422", f, status, body)
+		}
+	}
+	if status, body := e.get("/api/v1/stock-levels?sort=variant.id", bkk); status != 422 {
+		t.Errorf("sort=variant.id: %d %s, want 422", status, body)
+	}
+}
+
 func TestCursorModeStaysInTheBranch(t *testing.T) {
 	e := newEnv(t)
 	a := e.ids(bkk)

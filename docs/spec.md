@@ -377,7 +377,7 @@ authority: a 403 `forbidden` makes the SPA read its permissions again.
 | Categories | Tree with drag-and-drop reorder; create and edit in a modal |
 | Suppliers | Table; create and edit in a drawer |
 | Purchase orders | Table; three-step create wizard; show page with receive and cancel actions |
-| Stock | Levels table per branch (`/b/{branch}/stock`, read-only for now: search, sort, pages); adjust action and movement history with infinite scroll are pending |
+| Stock | Levels table per branch (`/b/{branch}/stock`: search, sort, pages) with an adjust action in a modal (pessimistic save, refusals shown in the modal) and a link to the history; movement history with infinite scroll (`/b/{branch}/stock/movements`, cursor) |
 | Orders | Live table; show page with lines, timeline and transition buttons |
 | Customers | Table and show page with order history (read-only) |
 | Staff, Roles | Invite staff, assign branch and role; permission matrix editor |
@@ -415,7 +415,7 @@ check again against the installed version when `apps/admin` is scaffolded.
 | `custom`, `useCustom` | Dashboard |
 | `useCustomMutation` | Order transitions, stock adjustment |
 | `useInfiniteList` | Stock movements, audit log |
-| `mutationMode: pessimistic` | Orders, stock (anything with money or stock) |
+| `mutationMode: pessimistic` | Orders, stock (anything with money or stock). The stock adjustment uses `useCustomMutation`, which has no mode option and touches no cache, so it is pessimistic by construction |
 | `mutationMode: optimistic` | Category rename and reorder |
 | `mutationMode: undoable` | Supplier delete, product archive |
 | `autoSave` | Product edit |

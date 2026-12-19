@@ -25,6 +25,7 @@ const basePath = "/api/v1/stock-levels"
 // list a tenant-scoped one.
 var resource = listquery.Resource{
 	Fields: map[string]listquery.Field{
+		"variant.id":   {Column: "v.id", Type: listquery.UUID, Ops: []listquery.Operator{listquery.OpEq}},
 		"variant.sku":  {Column: "v.sku", Type: listquery.Text, Sortable: true},
 		"variant.name": {Column: "v.name", Type: listquery.Text, Sortable: true},
 		"product.name": {Column: "p.name", Type: listquery.Text, Sortable: true},

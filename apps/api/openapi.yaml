@@ -1554,7 +1554,8 @@ paths:
         next_cursor}`, newest id first. `ids` (many mode) answers `{data}` with
         exactly those levels of the branch, ordered by id; an id of another
         branch is left out. Sortable and filterable: `variant.sku`,
-        `variant.name`, `product.name`, `on_hand`, `reserved`, `updated_at`.
+        `variant.name`, `product.name`, `on_hand`, `reserved`, `updated_at`;
+        `variant.id` is filterable only, with `eq`.
         Needs `stock:list` in the role the staff member holds in that branch.
       tags: [Stock levels]
       security:
