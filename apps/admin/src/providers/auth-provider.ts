@@ -9,7 +9,12 @@ import {
   tooManyRequests,
   unreachableText,
 } from "../api/errors";
-import { clearCsrfToken, setCsrfToken, type RequestError } from "../api/http";
+import {
+  clearCsrfToken,
+  setActiveBranch,
+  setCsrfToken,
+  type RequestError,
+} from "../api/http";
 import type { Me, UpdateMeRequest } from "../api";
 
 // Session state kept in memory: the identity returned by `GET /me`, and the
@@ -26,6 +31,7 @@ export function resetSession() {
   identity = undefined;
   inflight = undefined;
   clearCsrfToken();
+  setActiveBranch(undefined);
 }
 
 // The query cache of the running app (`App.tsx` registers it). Refine keeps
@@ -40,9 +46,46 @@ export function registerDataCache(client: QueryClient | undefined) {
 // Forget every row the signed-in user was shown. A query that holds data and
 // then fails with 401 keeps that error, and Refine's `useList` reports it
 // again from an effect when the page next mounts, which would end the next
-// session at once; and the next user must not see this user's rows.
-function dropCachedData() {
+// session at once; and the next user must not see this user's rows. The same
+// goes for the rows of the branch that was left: a request still on its way is
+// cancelled first, so its answer is not written under the new branch's keys.
+export function dropCachedData() {
+  void dataCache?.cancelQueries({ queryKey: ["data"] });
   dataCache?.removeQueries({ queryKey: ["data"] });
+  cacheBranch = undefined;
+}
+
+// The branch whose rows the cache holds. Refine keys its data by resource, not
+// by branch, so rows read for one branch would be served to a page of another.
+let cacheBranch: string | undefined;
+
+// A page of this branch is about to render: the cache is emptied unless it
+// already holds this branch's rows (or none).
+export function adoptCache(branchId: string) {
+  if (cacheBranch !== branchId) {
+    dropCachedData();
+    cacheBranch = branchId;
+  }
+}
+
+// Whether `GET /me` has been asked again because a response said the active
+// branch is no longer the user's. Once per page view: a second such answer
+// only shows the page's own error, so a server that keeps saying it cannot
+// start a loop. `BranchGate` calls `allowBranchRecheck` when a page view
+// starts.
+let branchRechecked = false;
+
+export function allowBranchRecheck() {
+  branchRechecked = false;
+}
+
+function recheckBranches() {
+  if (branchRechecked) {
+    return;
+  }
+  branchRechecked = true;
+  identity = undefined;
+  void dataCache?.invalidateQueries({ queryKey: ["auth", "identity"] });
 }
 
 function remember(me: Me): Me {
@@ -257,7 +300,18 @@ export const authProvider = {
           : "";
       return { logout: true, redirectTo: `/login?reason=expired${back}` };
     }
-    // 403 is shown by the caller and keeps the session; so is anything else.
+    if (
+      isRequestError(error) &&
+      error.statusCode === 403 &&
+      error.message === "no access to this branch"
+    ) {
+      // The assignment may have been removed while the page was open: read
+      // the user's branches again; `BranchGate` shows the answer.
+      recheckBranches();
+      return {};
+    }
+    // Any other 403 is shown by the caller and keeps the session; so is
+    // anything else.
     return {};
   },
 

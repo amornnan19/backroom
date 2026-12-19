@@ -39,6 +39,28 @@ button:focus-visible,
   white-space: nowrap;
 }
 
+/* The branch switcher: a select, or the branch's name when there is only
+   one. On a phone it shows the code alone and is 40px tall (`size="large"`). */
+.backroom-branch-select {
+  min-width: 200px;
+}
+
+.backroom-branch-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 575px) {
+  .backroom-branch-select {
+    min-width: 96px;
+  }
+
+  .backroom-branch-label {
+    max-width: 40vw;
+  }
+}
+
 /* The profile link fills its whole menu row, not only its text. */
 .backroom-user-menu-popup .ant-dropdown-menu-item > a {
   display: block;
@@ -99,6 +121,11 @@ button:focus-visible,
 /* A phone number is one unit: the column takes the width it needs. */
 .backroom-nowrap {
   white-space: nowrap;
+}
+
+/* Quantities line up in a column. */
+.backroom-num {
+  font-variant-numeric: tabular-nums;
 }
 
 /* A row being deleted stays where it is, dimmed, until the request settles.

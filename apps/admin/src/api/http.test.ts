@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiError, empty, json } from "../test/fake-api";
-import { clearCsrfToken, request, setCsrfToken } from "./http";
+import { clearCsrfToken, request, setActiveBranch, setCsrfToken } from "./http";
 
 const token = "secret-csrf-value";
 
@@ -227,5 +227,105 @@ describe("request", () => {
     expect(sessionStorage).toHaveLength(0);
     expect(document.cookie).not.toContain(token);
     expect(document.cookie).toBe("");
+  });
+});
+
+describe("the active branch", () => {
+  const fetchMock = vi.fn();
+  const bkk = "0194a8f0-0000-7000-8000-0000000000b1";
+  const cnx = "0194a8f0-0000-7000-8000-0000000000b2";
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubGlobal("fetch", fetchMock);
+    clearCsrfToken();
+    setActiveBranch(undefined);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    setActiveBranch(undefined);
+  });
+
+  const sentHeaders = (n = 0) =>
+    new Headers(fetchMock.mock.calls[n]![1].headers);
+
+  // A fetch whose answer is given by the test, after the branch has moved.
+  function pending() {
+    let answer!: (response: Response) => void;
+    fetchMock.mockReturnValue(
+      new Promise<Response>((resolve) => (answer = resolve)),
+    );
+    return (response: Response) => answer(response);
+  }
+
+  it("sends X-Branch-Id while a branch is active, and not otherwise", async () => {
+    fetchMock.mockImplementation(async () => json(200, {}));
+    await request("GET", "/x");
+    setActiveBranch(bkk);
+    await request("GET", "/x");
+    setActiveBranch(undefined);
+    await request("GET", "/x");
+
+    expect(sentHeaders(0).has("X-Branch-Id")).toBe(false);
+    expect(sentHeaders(1).get("X-Branch-Id")).toBe(bkk);
+    expect(sentHeaders(2).has("X-Branch-Id")).toBe(false);
+  });
+
+  it("sends it on unsafe methods too, and a caller's own value does not replace it", async () => {
+    fetchMock.mockResolvedValue(empty());
+    setActiveBranch(bkk);
+    await request("DELETE", "/x", { headers: { "x-branch-id": cnx } });
+
+    expect(sentHeaders().get("X-Branch-Id")).toBe(bkk);
+  });
+
+  it("drops a response that arrives after another branch became active, as an abort", async () => {
+    setActiveBranch(bkk);
+    const answer = pending();
+    const result = request("GET", "/x");
+    setActiveBranch(cnx);
+    answer(json(200, { rows: ["bangkok"] }));
+
+    await expect(result).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("drops an error answer, and a failed fetch, of another branch the same way", async () => {
+    setActiveBranch(bkk);
+    const answer = pending();
+    const refused = request("GET", "/x");
+    setActiveBranch(cnx);
+    answer(apiError(403, "no access to this branch"));
+    await expect(refused).rejects.toMatchObject({ name: "AbortError" });
+
+    setActiveBranch(bkk);
+    fetchMock.mockReset();
+    let fail!: (error: Error) => void;
+    fetchMock.mockReturnValue(
+      new Promise<Response>((_, reject) => (fail = reject)),
+    );
+    const broken = request("GET", "/x");
+    setActiveBranch(undefined);
+    fail(new TypeError("Failed to fetch"));
+    await expect(broken).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("keeps a response that arrives while the same branch is still active", async () => {
+    setActiveBranch(bkk);
+    const answer = pending();
+    const result = request<{ ok: boolean }>("GET", "/x");
+    setActiveBranch(bkk);
+    answer(json(200, { ok: true }));
+
+    await expect(result).resolves.toEqual({ ok: true });
+  });
+
+  it("does not drop an answer to a request that carried no branch", async () => {
+    const answer = pending();
+    const result = request<{ ok: boolean }>("GET", "/x");
+    setActiveBranch(bkk);
+    answer(json(200, { ok: true }));
+
+    await expect(result).resolves.toEqual({ ok: true });
   });
 });

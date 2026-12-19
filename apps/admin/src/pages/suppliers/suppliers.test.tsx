@@ -455,7 +455,7 @@ describe("suppliers", () => {
       expect(
         await screen.findByRole("heading", { name: "Suppliers" }),
       ).toBeInTheDocument();
-      expect(window.location.pathname).toBe("/suppliers");
+      expect(window.location.pathname).toBe("/b/BKK/suppliers");
     });
 
     it("names the row buttons after the supplier", async () => {
@@ -586,7 +586,7 @@ describe("suppliers", () => {
       expect(listCalls(api).length).toBeGreaterThan(before);
       expect(screen.getByText("5 suppliers")).toBeInTheDocument();
       await drawerCloses("New supplier");
-      expect(location()).toMatch(/^\/suppliers/);
+      expect(location()).toMatch(/^\/b\/BKK\/suppliers/);
     });
 
     it("opens empty again after a supplier was created", async () => {
@@ -613,7 +613,7 @@ describe("suppliers", () => {
       fireEvent.click(form.getByRole("button", { name: "Save" }));
 
       expect(await screen.findByText("Forbidden.")).toBeInTheDocument();
-      expect(location()).toMatch(/^\/suppliers/);
+      expect(location()).toMatch(/^\/b\/BKK\/suppliers/);
       expect(form.getByLabelText("Name")).toHaveValue("New Supplier");
     });
 
@@ -627,7 +627,9 @@ describe("suppliers", () => {
       fireEvent.click(form.getByRole("button", { name: "Save" }));
 
       await screen.findByRole("button", { name: "Sign in" });
-      expect(location()).toMatch(/^\/login\?reason=expired&to=%2Fsuppliers/);
+      expect(location()).toMatch(
+        /^\/login\?reason=expired&to=%2Fb%2FBKK%2Fsuppliers/,
+      );
     });
   });
 
@@ -936,7 +938,9 @@ describe("suppliers", () => {
       fireEvent.click(form.getByRole("button", { name: "Save" }));
 
       await screen.findByRole("button", { name: "Sign in" });
-      expect(location()).toMatch(/^\/login\?reason=expired&to=%2Fsuppliers/);
+      expect(location()).toMatch(
+        /^\/login\?reason=expired&to=%2Fb%2FBKK%2Fsuppliers/,
+      );
     });
 
     it("shows a record that cannot be loaded with a Retry", async () => {
@@ -1212,7 +1216,9 @@ describe("suppliers", () => {
       await advance(6500);
 
       await screen.findByRole("button", { name: "Sign in" });
-      expect(location()).toMatch(/^\/login\?reason=expired&to=%2Fsuppliers/);
+      expect(location()).toMatch(
+        /^\/login\?reason=expired&to=%2Fb%2FBKK%2Fsuppliers/,
+      );
     });
 
     it("lands on the previous page when the only row of the last page is deleted", async () => {
@@ -1264,7 +1270,9 @@ describe("suppliers", () => {
       renderAt("/suppliers", strict);
 
       await screen.findByRole("button", { name: "Sign in" });
-      expect(location()).toMatch(/^\/login\?reason=expired&to=%2Fsuppliers/);
+      expect(location()).toMatch(
+        /^\/login\?reason=expired&to=%2Fb%2FBKK%2Fsuppliers/,
+      );
       expect(
         screen.queryByText("Could not load suppliers."),
       ).not.toBeInTheDocument();
@@ -1288,7 +1296,9 @@ describe("suppliers", () => {
       type(form.getByLabelText("Phone"), "000-999-9999");
       fireEvent.click(form.getByRole("button", { name: "Save" }));
       await screen.findByRole("button", { name: "Sign in" });
-      expect(location()).toMatch(/^\/login\?reason=expired&to=%2Fsuppliers/);
+      expect(location()).toMatch(
+        /^\/login\?reason=expired&to=%2Fb%2FBKK%2Fsuppliers/,
+      );
 
       const logouts = api.called("POST /api/v1/auth/logout").length;
       await signInAgain();
@@ -1301,7 +1311,7 @@ describe("suppliers", () => {
       ).toBeInTheDocument();
       // Give a second sign-out the time it would need.
       await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(location()).toMatch(/^\/suppliers/);
+      expect(location()).toMatch(/^\/b\/BKK\/suppliers/);
       expect(api.called("POST /api/v1/auth/logout")).toHaveLength(logouts);
       expect(
         screen.queryByRole("button", { name: "Sign in" }),

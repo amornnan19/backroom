@@ -2,7 +2,8 @@
 
 The Backroom admin single-page app: Vite, React, TypeScript, Refine and Ant
 Design. The Ant Design layout (sider, header with the user menu, title
-"Backroom") around a blank dashboard, behind sign-in. See [docs/spec.md](../../docs/spec.md):
+"Backroom") around a blank dashboard, behind sign-in; every screen but the profile is under
+a branch in the URL (`/b/BKK/…`). See [docs/spec.md](../../docs/spec.md):
 section 6 (screens) and section 8 (coverage matrix).
 
 ## Versions
@@ -92,9 +93,96 @@ To try it:
 
 ## Deliberately missing
 
-- Permissions and branch switching (#20 to #22), invitations (#24).
+- Permissions in the UI (#22, #23), invitations (#24), stock adjustment and
+  movement history (#27).
 - i18n (copy is English for now).
-- Resources other than suppliers, categories and products.
+- Resources other than suppliers, categories, products and the read-only
+  stock levels.
+
+## Branches (the URL, the gate, the header)
+
+Every signed-in screen except `/profile` lives under `/b/:branch/…`
+(`/b/BKK/products`); `:branch` is the branch **code**, never the id. The
+pieces are in `src/branch.tsx`, `src/layout.tsx` and `src/api/http.ts`.
+
+- **Routes.** `App.tsx` nests the pages under one `<Route path="/b/:branch"
+element={<BranchGate />}>`, and the Refine resources use the same patterns
+  (`list: "/b/:branch/products"`). `/`, `/products`, `/products/new`,
+  `/products/:id/edit`, `/categories` and `/suppliers` still work: they replace
+  themselves with the same path under the default branch, query kept
+  (`LegacyRedirect`). The default branch is the code kept in `localStorage`
+  under `backroom.branch` if the user still has it, otherwise the first of
+  their branches by code; the key is written each time a branch page is shown
+  (a code is not a secret). A deep link wins over what is stored.
+- **How Refine fills `:branch`** (`@refinedev/core` 5.0.12,
+  `@refinedev/react-router` 2.0.4). `composeRoute`, which `useGetToPath`,
+  `useNavigation`, `useGo`, `useMenu` and the breadcrumbs all use, fills a
+  route parameter from, in this order of priority: `meta` passed to the call,
+  the current route's parameters (`useParsed().params`, which is
+  react-router's `useParams()`, or `matchPath` against the matched resource
+  route when that is empty), and the resource's own `meta`. So inside a
+  branch page every Refine-built link and every `syncWithLocation` update
+  already carries the current branch, and anything built outside a branch
+  page has to pass `meta: { branch }`. One thing does not follow that rule:
+  `ThemedSider` links each item to the resource's route as written
+  (`/b/:branch/products`), not to the composed one, so `Sider` in
+  `src/layout.tsx` draws the items itself from `useMenu`. Items with an
+  unfilled parameter are hidden (`hideOnMissingParameter`), which is why the
+  sider shows nothing until the user's branches are known. Our own links and
+  `navigate` calls use `useBranchPath()`.
+- **`BranchGate`** resolves the code against `me.branches` (case ignored: a
+  different casing is replaced by the canonical code, query kept) and renders,
+  inside the shell and without redirecting, `You do not have access to this
+branch.` with links to the same sub-path in the user's own branches when the
+  code is not theirs (nothing is sent for it), or `Your account is not assigned
+to a branch.` when they have none (on every `/b/…` path and on `/`; Profile
+  and sign-out still work). For a branch of the user's it calls
+  `setActiveBranch(id)` **during render**, before its children render: a
+  child's query starts in its own effect, which runs before the gate's, and
+  must already carry the id. `OutsideBranch` (around `/profile`) and
+  `resetSession` clear it.
+- **`X-Branch-Id`.** `src/api/http.ts` sends the active branch's id on every
+  request while one is set (the API ignores it on global routes). A request
+  remembers the id it was sent with; if another branch is active (or none) when
+  the answer arrives, it rejects with an `AbortError`, the error an aborted
+  request already gives, so the data is dropped with no notification and no
+  error state.
+- **Switching.** The header has a branch `Select` (`aria-label="Branch"`; the
+  code alone, 40 px tall, on a phone) left of the user menu, or a plain label
+  for a user with one branch. Choosing a branch goes to the **list page of the
+  current resource** in the new branch (`/b/BKK/products/123/edit` becomes
+  `/b/CNX/products`; no query, no record id) through `navigate`, so a page with
+  unsaved changes asks through its leave guard first and the select, which the
+  URL controls, shows the old branch again if the user stays. The gate empties
+  the cache when the resolved branch is not the one the cache holds
+  (`adoptCache`: switcher, back and forward, and a return from the profile),
+  in the render, before the pages: it cancels in-flight `["data", …]` queries
+  and removes them (the same function as at the end of a session). The pages
+  are keyed by branch id, so they mount afresh; Refine keys data by resource,
+  not by branch, and a page that stayed mounted would keep its rows while the
+  new ones load (`keepPreviousData`).
+- **A removed assignment.** A 403 with `no access to this branch` from any
+  Refine request makes `authProvider.onError` read `/auth/me` again, once per
+  page view (`allowBranchRecheck` re-arms it when a branch page is shown); the
+  gate then shows the no-access page. A second such answer only shows the
+  page's own inline error.
+- In tests the fake API gives the user two branches (`bkk`, `cnx`; set
+  `api.state.branches` for another set), serves `/stock-levels` with the
+  header check of the real API, and `api.hold(key, when)` can hold the calls of
+  one branch only.
+
+## Stock (the first branch-scoped screen)
+
+`/b/:branch/stock` (`src/pages/stock/list.tsx`, resource `stock-levels`,
+read-only; adjust and history are #27) follows the suppliers list: the heading
+`Stock` with `Branch: <code> — <name>` under it, a search box (`or` over
+`variant.sku`, `variant.name` and `product.name`, in the URL like the
+products list's), a table from 576 px up (`SKU`, `Variant`, `Product`, `On
+hand`, `Reserved`, `Available`, `Updated`; `SKU`, `On hand` and `Updated`
+sort; numbers are right-aligned with `tabular-nums`) and cards below it with a
+`Sort by` select, `<n> items`, the empty state and the no-results state with
+`Clear search`, and the last rows kept with the error above them when a reload
+fails.
 
 ## Suppliers (the pattern for the next resources)
 
@@ -339,8 +427,9 @@ makes any request on mount. There are no external fonts, scripts or analytics.
 
 ## Layout notes
 
-`src/layout.tsx` holds the `Header` (a `<header>` bar with the user menu on
-the right) and a `Sider` wrapper around Refine's `ThemedSider`.
+`src/layout.tsx` holds the `Header` (a `<header>` bar with the branch switcher
+and the user menu on the right) and a `Sider` wrapper around Refine's
+`ThemedSider`.
 At phone and tablet widths `ThemedSider` draws its menu button with
 `position: fixed; top: 64px`, which covers the page content. `src/styles.css`
 moves that button into the header (`.backroom-sider > .ant-btn`: `top: 12px`)

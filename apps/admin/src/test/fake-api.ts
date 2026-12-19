@@ -3,21 +3,43 @@ import type {
   Category,
   CategoryNode,
   Me,
+  MeBranch,
   Product,
   ProductListItem,
   ProductVariant,
+  StockLevel,
   Supplier,
 } from "../api";
 
 // A stand-in for the API's authentication endpoints, installed as `fetch`.
 // It records every call and keeps one flag: whether a session exists.
 
+// The two branches of the seed, and a third the user is not in.
+export const branch = {
+  bkk: "0194a8f0-0000-7000-8000-0000000000b1",
+  cnx: "0194a8f0-0000-7000-8000-0000000000b2",
+  hkt: "0194a8f0-0000-7000-8000-0000000000b3",
+};
+
+export const bkk: MeBranch = {
+  id: branch.bkk,
+  code: "BKK",
+  name: "Bangkok",
+  role: "owner",
+};
+export const cnx: MeBranch = {
+  id: branch.cnx,
+  code: "CNX",
+  name: "Chiang Mai",
+  role: "owner",
+};
+
 export const user: Me = {
   id: "0194a8f0-0000-7000-8000-000000000001",
   email: "owner@backroom.test",
   name: "Owner Example",
   locale: "en",
-  branches: [],
+  branches: [bkk, cnx],
 };
 export const password = "correct horse battery";
 export const csrf = "test-csrf-token";
@@ -58,6 +80,51 @@ export function apiError(
 // The suppliers the fake API starts with: the first is used by a purchase
 // order, so deleting it is a 409 `record is in use`, as in the real API.
 export const usedSupplierId = "0194a8f0-0000-7000-8000-0000000000a1";
+
+// A stock level and the branch it belongs to (the API row has no branch: the
+// branch is the header's).
+export type StockRow = StockLevel & { branch_id: string };
+
+// The levels the fake API starts with: three in Bangkok and two in Chiang Mai.
+// One SKU is in both with other numbers, so a row of one branch on the screen
+// of the other is easy to tell.
+export function seedStock(): StockRow[] {
+  const row = (
+    n: number,
+    branch_id: string,
+    sku: string,
+    variant: string,
+    product: string,
+    on_hand: number,
+    reserved: number,
+  ): StockRow => ({
+    id: `0194a8f0-0000-7000-8000-0000000004${n.toString(16).padStart(2, "0")}`,
+    branch_id,
+    variant: {
+      id: `0194a8f0-0000-7000-8000-0000000005${n.toString(16).padStart(2, "0")}`,
+      sku,
+      name: variant,
+    },
+    product: {
+      id: `0194a8f0-0000-7000-8000-0000000006${n.toString(16).padStart(2, "0")}`,
+      sku: sku.split("-").slice(0, 2).join("-"),
+      name: product,
+    },
+    on_hand,
+    reserved,
+    available: on_hand - reserved,
+    version: 1,
+    created_at: "2026-12-01T08:00:00Z",
+    updated_at: `2026-12-1${n}T07:05:00Z`,
+  });
+  return [
+    row(1, branch.bkk, "TS-BASIC-M", "M", "Basic T-Shirt", 12, 2),
+    row(2, branch.bkk, "TS-BASIC-L", "L", "Basic T-Shirt", 7, 0),
+    row(3, branch.bkk, "JE-SLIM-32", "32", "Slim Jeans", 3, 1),
+    row(4, branch.cnx, "TS-BASIC-M", "M", "Basic T-Shirt", 40, 5),
+    row(5, branch.cnx, "BG-TOTE-ONE", "One size", "Canvas Tote", 9, 0),
+  ];
+}
 
 export function seedSuppliers(): Supplier[] {
   const row = (
@@ -339,6 +406,9 @@ export function installFakeApi({ signedIn = false } = {}) {
     signedIn,
     name: user.name,
     locale: user.locale,
+    // The branches the signed-in user belongs to.
+    branches: [bkk, cnx] as MeBranch[],
+    stock: seedStock(),
     suppliers: seedSuppliers(),
     categories: seedCategories(),
     productCounts: seedProductCounts(),
@@ -350,8 +420,19 @@ export function installFakeApi({ signedIn = false } = {}) {
   const calls: Call[] = [];
   const overrides = new Map<string, Handler>();
   const holds = new Map<string, Promise<void>>();
+  // Holds that apply only to the calls `when` accepts (see `hold`).
+  const heldWhen: {
+    key: string;
+    when: (call: Call) => boolean;
+    promise: Promise<void>;
+  }[] = [];
 
-  const me = (): Me => ({ ...user, name: state.name, locale: state.locale });
+  const me = (): Me => ({
+    ...user,
+    name: state.name,
+    locale: state.locale,
+    branches: state.branches,
+  });
   const csrfOk = (call: Call) => call.headers.get("X-CSRF-Token") === csrf;
 
   const routes: Record<string, Handler> = {
@@ -533,6 +614,121 @@ export function installFakeApi({ signedIn = false } = {}) {
       return json(200, { data: found });
     }
     return apiError(405, "method not allowed");
+  };
+
+  // The stock endpoints as the API serves them (apps/api/internal/stock):
+  // tenant-scoped, so the header is checked first, as the middleware does (400
+  // when it is missing or malformed, the same 403 for a branch the user is not
+  // in), and another branch's level is a 404. Page mode with `or` groups of
+  // `contains`, the sortable fields and `ids`.
+  const stockApi = (call: Call): Response | undefined => {
+    const url = new URL(call.path, "http://fake.test");
+    const match = /^\/api\/v1\/stock-levels(?:\/([^/]+))?$/.exec(url.pathname);
+    if (!match) {
+      return undefined;
+    }
+    if (!state.signedIn) {
+      return apiError(401, "authentication required");
+    }
+    const header = call.headers.get("X-Branch-Id");
+    if (header === null || header === "") {
+      return apiError(400, "X-Branch-Id header is required");
+    }
+    if (!/^[0-9a-f-]{36}$/.test(header)) {
+      return apiError(400, "X-Branch-Id header is not valid");
+    }
+    if (!state.branches.some((b) => b.id === header)) {
+      return apiError(403, "no access to this branch");
+    }
+    if (call.method !== "GET") {
+      return apiError(405, "method not allowed");
+    }
+    const own = state.stock.filter((row) => row.branch_id === header);
+    const present = (row: StockRow): StockLevel => {
+      const level: Partial<StockRow> = { ...row };
+      delete level.branch_id;
+      return level as StockLevel;
+    };
+    const id = match[1];
+    if (id !== undefined) {
+      const found = own.find((row) => row.id === id);
+      return found
+        ? json(200, { data: present(found) })
+        : apiError(404, "not found");
+    }
+    const ids = url.searchParams.get("ids");
+    if (ids !== null) {
+      const wanted = ids.split(",");
+      return json(200, {
+        data: own.filter((row) => wanted.includes(row.id)).map(present),
+      });
+    }
+    const valueOf = (row: StockRow, field: string): string | number => {
+      switch (field) {
+        case "variant.sku":
+          return row.variant.sku;
+        case "variant.name":
+          return row.variant.name;
+        case "product.name":
+          return row.product.name;
+        case "on_hand":
+          return row.on_hand;
+        case "reserved":
+          return row.reserved;
+        case "updated_at":
+          return row.updated_at;
+        default:
+          throw new Error(field);
+      }
+    };
+    type Cond = {
+      field?: string;
+      operator: string;
+      value: unknown;
+    };
+    const matches = (row: StockRow, cond: Cond): boolean => {
+      if (cond.operator === "or" || cond.operator === "and") {
+        const parts = cond.value as Cond[];
+        return cond.operator === "or"
+          ? parts.some((part) => matches(row, part))
+          : parts.every((part) => matches(row, part));
+      }
+      return String(valueOf(row, cond.field ?? ""))
+        .toLowerCase()
+        .includes(String(cond.value).toLowerCase());
+    };
+    let rows = [...own];
+    try {
+      const filters = JSON.parse(
+        url.searchParams.get("filters") ?? "[]",
+      ) as Cond[];
+      rows = rows.filter((row) => filters.every((cond) => matches(row, cond)));
+      const sorts = (url.searchParams.get("sort") ?? "variant.sku").split(",");
+      rows.sort((a, b) => {
+        for (const sort of sorts) {
+          const desc = sort.startsWith("-");
+          const field = desc ? sort.slice(1) : sort;
+          const x = valueOf(a, field);
+          const y = valueOf(b, field);
+          const result =
+            typeof x === "number" && typeof y === "number"
+              ? x - y
+              : String(x).localeCompare(String(y));
+          if (result !== 0) {
+            return desc ? -result : result;
+          }
+        }
+        return a.id.localeCompare(b.id);
+      });
+    } catch {
+      return apiError(422, "Validation failed", { filters: ["unknown field"] });
+    }
+    const perPage = Number(url.searchParams.get("per_page") ?? 20);
+    const page = Number(url.searchParams.get("page") ?? 1);
+    return json(200, {
+      data: rows.slice((page - 1) * perPage, page * perPage).map(present),
+      total: rows.length,
+    });
   };
 
   // The categories endpoints as the API serves them
@@ -1594,6 +1790,14 @@ export function installFakeApi({ signedIn = false } = {}) {
     // A request held by `hold` waits here, after it was recorded, until it is
     // released.
     await (holds.get(key) ?? holds.get(`${method} ${input.split("?")[0]}`));
+    for (const held of [...heldWhen]) {
+      if (
+        (held.key === key || held.key === `${method} ${input.split("?")[0]}`) &&
+        held.when(call)
+      ) {
+        await held.promise;
+      }
+    }
     // An override may name the path with or without the query string.
     const handler =
       overrides.get(key) ??
@@ -1604,6 +1808,7 @@ export function installFakeApi({ signedIn = false } = {}) {
     }
     return (
       suppliersApi(call) ??
+      stockApi(call) ??
       categoriesApi(call) ??
       uploadsApi(call) ??
       productsApi(call) ??
@@ -1626,9 +1831,20 @@ export function installFakeApi({ signedIn = false } = {}) {
     },
     // Keeps the answer to one route back, so a test can look at the screen
     // while the request is on its way. Returns the function that lets it go.
-    hold(key: string) {
+    // With `when`, only the calls it accepts are kept back (those of one
+    // branch, say) and others of the route are answered at once.
+    hold(key: string, when?: (call: Call) => boolean) {
       let release!: () => void;
-      holds.set(key, new Promise<void>((resolve) => (release = resolve)));
+      const promise = new Promise<void>((resolve) => (release = resolve));
+      if (when) {
+        const held = { key, when, promise };
+        heldWhen.push(held);
+        return () => {
+          heldWhen.splice(heldWhen.indexOf(held), 1);
+          release();
+        };
+      }
+      holds.set(key, promise);
       return () => {
         holds.delete(key);
         release();

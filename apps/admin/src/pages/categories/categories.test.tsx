@@ -340,7 +340,7 @@ describe("categories", () => {
       fireEvent.click(await screen.findByRole("link", { name: "Categories" }));
       await screen.findByText("T-Shirts");
 
-      expect(window.location.pathname).toBe("/categories");
+      expect(window.location.pathname).toBe("/b/BKK/categories");
       expect(screen.getAllByRole("main")).toHaveLength(1);
       expect(
         within(screen.getByRole("main")).getAllByRole("heading", { level: 2 }),
@@ -669,7 +669,7 @@ describe("categories", () => {
 
       await notice("Could not create category");
       await notice("Invalid csrf token.");
-      expect(window.location.pathname).toBe("/categories");
+      expect(window.location.pathname).toBe("/b/BKK/categories");
     });
   });
 
@@ -839,7 +839,7 @@ describe("categories", () => {
 
       await screen.findByRole("button", { name: "Sign in" });
       expect(window.location.pathname + window.location.search).toMatch(
-        /^\/login\?reason=expired&to=%2Fcategories/,
+        /^\/login\?reason=expired&to=%2Fb%2FBKK%2Fcategories/,
       );
     });
   });
@@ -1188,7 +1188,7 @@ describe("categories", () => {
 
       await screen.findByRole("button", { name: "Sign in" });
       expect(window.location.pathname + window.location.search).toMatch(
-        /^\/login\?reason=expired&to=%2Fcategories/,
+        /^\/login\?reason=expired&to=%2Fb%2FBKK%2Fcategories/,
       );
       expect(
         screen.queryByText("Could not move category"),
@@ -1886,6 +1886,7 @@ describe("categories", () => {
         "Dashboard",
         "Categories",
         "Products",
+        "Stock",
         "Suppliers",
       ]);
       for (const item of items) {
@@ -1922,7 +1923,7 @@ describe("categories", () => {
 
       await screen.findByRole("button", { name: "Sign in" });
       expect(window.location.pathname + window.location.search).toMatch(
-        /^\/login\?reason=expired&to=%2Fcategories/,
+        /^\/login\?reason=expired&to=%2Fb%2FBKK%2Fcategories/,
       );
       expect(
         screen.queryByText("Could not load categories."),

@@ -13,6 +13,7 @@ import { useNavigate } from "react-router";
 import type { Product, ProductCreate } from "../../api";
 import { failureMessage, isRequestError } from "../../api/errors";
 import type { RequestError } from "../../api/http";
+import { useBranchPath } from "../../branch";
 import { useCategoryChoices } from "./categories";
 import { ProductFields } from "./fields";
 import { useLeaveGuard, useSessionEnded } from "./guard";
@@ -24,6 +25,7 @@ const createdKey = "product-create";
 export function ProductCreatePage() {
   const { notification } = AntdApp.useApp();
   const navigate = useNavigate();
+  const branchPath = useBranchPath();
   const { warnWhen } = useWarnAboutChange();
   // The session ended (a 401): see `useSessionEnded`.
   const session = useSessionEnded();
@@ -48,9 +50,9 @@ export function ProductCreatePage() {
   // navigation made in the same breath as the last save would still meet it.
   useEffect(() => {
     if (created !== undefined && !warnWhen) {
-      navigate(`/products/${created}/edit`, { replace: true });
+      navigate(branchPath(`/products/${created}/edit`), { replace: true });
     }
-  }, [created, warnWhen, navigate]);
+  }, [created, warnWhen, navigate, branchPath]);
 
   async function submit() {
     // The button is disabled meanwhile; Enter in a field could still submit.
@@ -159,7 +161,9 @@ export function ProductCreatePage() {
           />
           <div style={{ marginTop: 24 }}>
             <Space>
-              <Button onClick={() => navigate("/products")}>Cancel</Button>
+              <Button onClick={() => navigate(branchPath("/products"))}>
+                Cancel
+              </Button>
               <Button
                 type="primary"
                 htmlType="submit"

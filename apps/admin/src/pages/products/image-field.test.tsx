@@ -310,7 +310,9 @@ describe("the image field on a new product", () => {
 
     await screen.findByRole("button", { name: "Sign in" });
     expect(window.confirm).not.toHaveBeenCalled();
-    expect(location()).toMatch(/^\/login\?reason=expired&to=%2Fproducts%2Fnew/);
+    expect(location()).toMatch(
+      /^\/login\?reason=expired&to=%2Fb%2FBKK%2Fproducts%2Fnew/,
+    );
   });
 
   it("returns focus to the card after an upload the API refused", async () => {

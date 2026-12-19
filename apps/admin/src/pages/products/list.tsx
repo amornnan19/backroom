@@ -45,6 +45,7 @@ import {
   unreachableText,
 } from "../../api/errors";
 import type { RequestError } from "../../api/http";
+import { useBranchPath } from "../../branch";
 import {
   deletePath,
   editPath,
@@ -228,6 +229,7 @@ export function ProductListPage() {
   const { modal } = AntdApp.useApp();
   const invalidate = useInvalidate();
   const navigate = useNavigate();
+  const branchPath = useBranchPath();
   const screens = Grid.useBreakpoint();
   const phone = screens.sm === false;
   const choices = useCategoryChoices();
@@ -883,7 +885,8 @@ export function ProductListPage() {
     );
   }
 
-  const editTo = (product: ProductListItem) => `/products/${product.id}/edit`;
+  const editTo = (product: ProductListItem) =>
+    branchPath(`/products/${product.id}/edit`);
 
   function nameCell(product: ProductListItem) {
     return (
@@ -962,7 +965,7 @@ export function ProductListPage() {
             type="primary"
             className={phone ? "backroom-touch" : ""}
             icon={<Icon path={plusPath} />}
-            onClick={() => navigate("/products/new")}
+            onClick={() => navigate(branchPath("/products/new"))}
           >
             New product
           </Button>
@@ -1099,7 +1102,10 @@ export function ProductListPage() {
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description="No products yet."
         >
-          <Button type="primary" onClick={() => navigate("/products/new")}>
+          <Button
+            type="primary"
+            onClick={() => navigate(branchPath("/products/new"))}
+          >
             New product
           </Button>
         </Empty>

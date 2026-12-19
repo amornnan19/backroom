@@ -22,6 +22,7 @@ export type ListEnvelope = Schemas["ListEnvelope"];
 export type CursorListEnvelope = Schemas["CursorListEnvelope"];
 export type ManyEnvelope = Schemas["ManyEnvelope"];
 export type ItemEnvelope = Schemas["ItemEnvelope"];
+export type StockLevel = Schemas["StockLevel"];
 export type Supplier = Schemas["Supplier"];
 export type SupplierCreate = Schemas["SupplierCreate"];
 export type SupplierUpdate = Schemas["SupplierUpdate"];

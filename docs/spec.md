@@ -308,13 +308,13 @@ rejected on write.
 | Categories | Tree with drag-and-drop reorder; create and edit in a modal |
 | Suppliers | Table; create and edit in a drawer |
 | Purchase orders | Table; three-step create wizard; show page with receive and cancel actions |
-| Stock | Levels table per branch; adjust action; movement history with infinite scroll |
+| Stock | Levels table per branch (`/b/{branch}/stock`, read-only for now: search, sort, pages); adjust action and movement history with infinite scroll are pending |
 | Orders | Live table; show page with lines, timeline and transition buttons |
 | Customers | Table and show page with order history (read-only) |
 | Staff, Roles | Invite staff, assign branch and role; permission matrix editor |
 | Audit log | Global list, and a history tab on each show page |
 | Profile | Name, locale, password |
-| Shell | Branch switcher, menu, breadcrumb, command palette, language switcher, light and dark theme |
+| Shell | Branch switcher (a select in the header; every screen but Profile is under `/b/{branch}/`, and old paths such as `/products` redirect to the default branch), menu, breadcrumb, command palette, language switcher, light and dark theme |
 
 ## 7. Out of scope
 
@@ -358,7 +358,7 @@ check again against the installed version when `apps/admin` is scaffolded.
 | Optimistic concurrency (409) | Two tabs editing one product |
 | `authProvider`: all ten methods | Auth pages, profile |
 | `accessControlProvider`, `CanAccess`, button-level checks | Cashier vs manager; hidden cost price |
-| Multi-tenancy | Branch switcher, tenant in route |
+| Multi-tenancy | Branch switcher, tenant in route (`/b/{branch}/…`), `X-Branch-Id` on every request, cache emptied on switch; the Stock levels table is the first tenant-scoped screen |
 | `liveProvider`, `liveMode: auto` | Orders table, dashboard feed |
 | `liveMode: manual` | Order show page: "this order changed, reload" |
 | `auditLogProvider` | History tab, audit log page |
