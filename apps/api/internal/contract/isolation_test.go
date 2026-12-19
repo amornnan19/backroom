@@ -354,8 +354,11 @@ func TestIsolationListRoutesNeverReturnAnotherBranchsRecords(t *testing.T) {
 		if !ok {
 			continue
 		}
+		if isCreateRoute(r) {
+			continue // TestIsolationCreateRoutes
+		}
 		if r.Method != http.MethodGet {
-			t.Errorf("tenant route %s %s has no record id and is not a list: the isolation suite has no check for it, add one to isolation_test.go", r.Method, r.Path)
+			t.Errorf("tenant route %s %s has no record id and is neither a list nor a create route: the isolation suite has no check for it, add one to isolation_test.go", r.Method, r.Path)
 			continue
 		}
 		o, ok := documented(t, ops, r)
@@ -408,10 +411,23 @@ func TestIsolationListRoutesNeverReturnAnotherBranchsRecords(t *testing.T) {
 			if f.matchAll == "" {
 				t.Errorf("the isolation fixture of %q has no matchAll filter: add one to isolation_fixtures_test.go", resourceOf(r.Path))
 			} else {
-				res := get("?per_page=100&filters=" + url.QueryEscape(f.matchAll))
+				query := "?per_page=100&filters=" + url.QueryEscape(f.matchAll)
+				if !hasParameter(o, "Page") {
+					query += "&cursor=" // a list without page mode is read in cursor mode
+				}
+				res := get(query)
 				noLeak("match-all or group", res)
-				if got, _ := res.json()["total"].(float64); int(got) != wantTotal {
-					t.Errorf("%s %s with a match-all or group: total = %v, branch A has %d rows", r.Method, r.Path, res.json()["total"], wantTotal)
+				if hasParameter(o, "Page") {
+					if got, _ := res.json()["total"].(float64); int(got) != wantTotal {
+						t.Errorf("%s %s with a match-all or group: total = %v, branch A has %d rows", r.Method, r.Path, res.json()["total"], wantTotal)
+					}
+				}
+				// Without a total, the rows themselves are counted (one page holds all of them).
+				if got := len(dataIDs(t, res)); got != wantTotal {
+					t.Errorf("%s %s with a match-all or group: %d rows, branch A has %d", r.Method, r.Path, got, wantTotal)
+				}
+				if !slices.Contains(dataIDs(t, res), recordA) {
+					t.Errorf("%s %s with a match-all or group: branch A's own record is missing (the check above proves nothing)", r.Method, r.Path)
 				}
 			}
 		}
@@ -419,6 +435,113 @@ func TestIsolationListRoutesNeverReturnAnotherBranchsRecords(t *testing.T) {
 	}
 	if n == 0 {
 		t.Fatal("no tenant list route was exercised")
+	}
+}
+
+// isCreateRoute is a POST to a path with no record id: it makes records.
+func isCreateRoute(r httpx.Route) bool {
+	return r.Method == http.MethodPost && !placeholderName.MatchString(r.Path)
+}
+
+// snapshotBranch is every row of the fixture's tables in branch, as one string.
+func (e *isolationEnv) snapshotBranch(t *testing.T, f isolationFixture, branch string) string {
+	t.Helper()
+	var out strings.Builder
+	for _, table := range f.tables {
+		var s string
+		err := e.pool.QueryRow(context.Background(), `select coalesce(jsonb_agg(to_jsonb(r) order by r.id)::text, '[]') from `+table+` r where r.branch_id = $1`, branch).Scan(&s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out.WriteString(table + ": " + s + "\n")
+	}
+	return out.String()
+}
+
+func (e *isolationEnv) total(t *testing.T, table string) int {
+	t.Helper()
+	var n int
+	if err := e.pool.QueryRow(context.Background(), `select count(*) from `+table).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// A create route called in branch A writes rows of branch A only: every row
+// that is new carries A, and the rows of branch B in the resource's tables are
+// as they were. A body that names a branch (here B's) is refused with a 400
+// and creates nothing anywhere.
+func TestIsolationCreateRoutes(t *testing.T) {
+	e := newIsolationEnv(t)
+	ops := operations(e.x.doc)
+	n := 0
+	for _, r := range tenantRoutes(e.srv) {
+		if !isCreateRoute(r) {
+			continue
+		}
+		f, ok := fixtureFor(t, r)
+		if !ok {
+			continue
+		}
+		build, ok := f.createBody[r.Method+" "+r.Path]
+		if !ok || len(f.tables) == 0 {
+			t.Errorf("tenant create route %s %s has no createBody and tables in the isolation fixture of %q: add them in isolation_fixtures_test.go", r.Method, r.Path, resourceOf(r.Path))
+			continue
+		}
+		o, ok := documented(t, ops, r)
+		if !ok {
+			t.Errorf("tenant route %s %s is not documented", r.Method, r.Path)
+			continue
+		}
+		body := build(t, e.pool, e.branchA, e.branchB)
+		totals := func() (all, inA int) {
+			for _, table := range f.tables {
+				all += e.total(t, table)
+				var k int
+				if err := e.pool.QueryRow(context.Background(), `select count(*) from `+table+` where branch_id = $1`, e.branchA).Scan(&k); err != nil {
+					t.Fatal(err)
+				}
+				inA += k
+			}
+			return all, inA
+		}
+		allBefore, inABefore := totals()
+		bBefore := e.snapshotBranch(t, f, e.branchB)
+
+		e.x.do(call{method: r.Method, path: r.Path, body: body, session: e.owner, header: headers(r, e.branchA, e.ownerCSRF), want: successStatus(o)})
+		allAfter, inAAfter := totals()
+		if allAfter == allBefore {
+			t.Errorf("%s %s created no rows in %v (the checks below prove nothing)", r.Method, r.Path, f.tables)
+		}
+		if allAfter-allBefore != inAAfter-inABefore {
+			t.Errorf("%s %s in branch A created %d rows, %d of them in branch A", r.Method, r.Path, allAfter-allBefore, inAAfter-inABefore)
+		}
+		if after := e.snapshotBranch(t, f, e.branchB); after != bBefore {
+			t.Errorf("%s %s in branch A changed branch B:\nbefore %s\nafter  %s", r.Method, r.Path, bBefore, after)
+		}
+
+		// A valid body with a branch of its own. Building it makes rows too, so
+		// the "before" is taken after.
+		with := map[string]any{"branch_id": e.branchB}
+		for k, v := range build(t, e.pool, e.branchA, e.branchB) {
+			with[k] = v
+		}
+		allBefore, inABefore = totals()
+		bBefore, aBefore := e.snapshotBranch(t, f, e.branchB), e.snapshotBranch(t, f, e.branchA)
+		e.x.do(call{method: r.Method, path: r.Path, body: with, session: e.owner, header: headers(r, e.branchA, e.ownerCSRF), want: http.StatusBadRequest, invalid: true})
+		if allAfter, inAAfter = totals(); allAfter != allBefore || inAAfter != inABefore {
+			t.Errorf("%s %s with a branch_id in the body created rows", r.Method, r.Path)
+		}
+		if after := e.snapshotBranch(t, f, e.branchB); after != bBefore {
+			t.Errorf("%s %s with a branch_id in the body changed branch B:\nbefore %s\nafter  %s", r.Method, r.Path, bBefore, after)
+		}
+		if after := e.snapshotBranch(t, f, e.branchA); after != aBefore {
+			t.Errorf("%s %s with a branch_id in the body changed branch A:\nbefore %s\nafter  %s", r.Method, r.Path, aBefore, after)
+		}
+		n++
+	}
+	if n == 0 {
+		t.Fatal("no tenant create route was exercised")
 	}
 }
 

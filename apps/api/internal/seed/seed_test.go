@@ -132,6 +132,27 @@ func TestLevelsMatchLedger(t *testing.T) {
 	expectNone(t, pool, "levels with reserved stock", `select id::text from stock_levels where reserved <> 0`)
 }
 
+// The levels were once typed from the ledger and are now made by it (a
+// trigger); the quantities are the same ones, which screens and tests compare.
+// The ids are the stable hash of branch and variant, so a reseed is the same row.
+func TestSeededQuantitiesAreThoseOfTheLedger(t *testing.T) {
+	pool := seeded(t)
+	got := rowsOf(t, pool, `select b.code || ' ' || v.sku || ' ' || l.on_hand from stock_levels l
+		join branches b on b.id = l.branch_id join product_variants v on v.id = l.variant_id order by 1`)
+	want := []string{
+		"BKK JEANS-SLIM-30 10", "BKK JEANS-SLIM-32 0", "BKK SHIRT-OXFORD-L 2", "BKK SHIRT-OXFORD-M 14",
+		"BKK TOTE-CANVAS-NAT 12", "BKK TSHIRT-BASIC-L 17", "BKK TSHIRT-BASIC-M 30", "BKK TSHIRT-BASIC-S 18",
+		"CNX JEANS-SLIM-30 1", "CNX SHIRT-OXFORD-M 7", "CNX TOTE-CANVAS-NAT 0", "CNX TSHIRT-BASIC-M 2", "CNX TSHIRT-BASIC-S 9",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("seeded stock levels = %v, want %v", got, want)
+	}
+	expectNone(t, pool, "levels whose id is not the hash of branch and variant", `
+		select l.id::text from stock_levels l,
+		lateral (select md5('stock_levels:' || l.branch_id::text || ':' || l.variant_id::text) as h) x
+		where l.id <> (substr(h, 1, 12) || '7' || substr(h, 14, 3) || '8' || substr(h, 18, 3) || substr(h, 21, 12))::uuid`)
+}
+
 func TestTotals(t *testing.T) {
 	pool := seeded(t)
 	expectNone(t, pool, "orders whose total is not the sum of their lines", `

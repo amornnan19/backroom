@@ -6,6 +6,7 @@ info:
     The back office API. This document describes what the server serves today:
     the health endpoints, `/api/v1/auth`, `/api/v1/suppliers`, `/api/v1/categories`,
     `/api/v1/products`, `/api/v1/uploads`, `/api/v1/stock-levels`,
+    `/api/v1/stock-movements`, `/api/v1/stock-adjustments`,
     `/api/v1/roles`, `/api/v1/permissions`, `/api/v1/staff`,
     `/api/v1/invitations` and `/api/v1/branches`. It is checked against the code by
     the tests in `internal/contract`; a route and its documentation land in the
@@ -99,6 +100,8 @@ tags:
     description: Product images. Not tied to a branch.
   - name: Stock levels
     description: On-hand and reserved stock per variant in the active branch (read-only).
+  - name: Stock movements
+    description: The stock ledger of the active branch, append-only, and the adjustment that writes to it.
   - name: Roles
     description: Roles, the permission catalogue and the role a staff member holds in a branch.
   - name: Staff
@@ -1626,6 +1629,172 @@ paths:
           $ref: '#/components/responses/MethodNotAllowed'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/stock-movements:
+    get:
+      operationId: listStockMovements
+      x-permission: stock:list
+      summary: List the stock movements of the active branch
+      description: |
+        Tenant-scoped: only the movements of the branch in `X-Branch-Id`. The
+        ledger is read newest first and only in cursor mode (`cursor`,
+        `per_page`), which answers `{data, next_cursor}`; the first page is
+        `cursor=` (empty). A request with neither `cursor` nor `ids` is a 422
+        on `cursor`, and so is `sort` or `page`. `ids` (many mode) answers
+        `{data}` with exactly those movements of the branch, ordered by id; an
+        id of another branch is left out. Filterable: `variant.id` (`eq`),
+        `variant.sku` and `product.name` (`contains`), `reason` (`in`),
+        `created_at` (`between`) and `delta` (`gt`, `lt`). Needs `stock:list`
+        in the role the staff member holds in that branch. Movements cannot be
+        changed or removed: `PATCH`, `PUT` and `DELETE` answer 405.
+      tags: [Stock movements]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/BranchId'
+        - $ref: '#/components/parameters/PerPage'
+        - $ref: '#/components/parameters/Filters'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Ids'
+      responses:
+        '200':
+          description: A cursor page, or the movements asked for by `ids`.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/StockMovementCursorList'
+                  - $ref: '#/components/schemas/StockMovementMany'
+        '400':
+          $ref: '#/components/responses/InvalidBranchHeader'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/NoBranchAccess'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/stock-movements/{id}:
+    parameters:
+      - $ref: '#/components/parameters/StockMovementId'
+    get:
+      operationId: getStockMovement
+      x-permission: stock:show
+      summary: Get one stock movement of the active branch
+      description: |
+        A movement of another branch is a 404, never a 403. A malformed id is
+        a 404 too, since no such record can exist.
+      tags: [Stock movements]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/BranchId'
+      responses:
+        '200':
+          description: The stock movement.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockMovementResponse'
+        '400':
+          $ref: '#/components/responses/InvalidBranchHeader'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/NoBranchAccess'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /api/v1/stock-adjustments:
+    post:
+      operationId: createStockAdjustment
+      x-permission: stock:adjust
+      summary: Adjust the stock of a variant in the active branch
+      description: |
+        Writes one `adjustment` movement to the ledger of the branch in
+        `X-Branch-Id` and moves the variant's level by `delta`, in one
+        transaction; the level row is created when the variant has none yet.
+        `variant_id` must be an existing variant (`does not exist`), `delta` a
+        non-zero integer of at most 1,000,000 either way (`must not be zero`,
+        `is too large`), `note` is required, 1 to 500 characters after
+        trimming. An adjustment that would leave the variant below zero is a
+        422 on `delta` (`would make stock negative`), and one that would leave
+        it below its reserved stock is a 422 on `delta` too (`would go below
+        reserved stock`); one that would take it above 2,147,483,647 is a 422
+        on `delta` too (`would make stock too large`). The branch is the
+        header's: a `branch_id` in the body is an unknown field (400). The call is not idempotent: sending it twice
+        adjusts twice. Needs `stock:adjust` in the role the staff member holds
+        in that branch.
+      tags: [Stock movements]
+      security:
+        - sessionCookie: []
+      parameters:
+        - $ref: '#/components/parameters/BranchId'
+        - $ref: '#/components/parameters/CsrfToken'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StockAdjustmentCreate'
+      responses:
+        '201':
+          description: The movement and the level as they are now.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockAdjustmentResponse'
+        '400':
+          description: |
+            `X-Branch-Id` is missing, empty, malformed or repeated; or the body
+            is not valid JSON, is empty or `null`, has trailing data, an
+            unknown field (`branch_id` included) or a field of the wrong type.
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: |
+            An invalid CSRF token or a cross-origin request; the branch is not
+            usable by the staff member (the same answer for a branch that does
+            not exist); or the role in the branch lacks `stock:adjust`
+            (`forbidden`).
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/Validation'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /api/v1/permissions:
     get:
       operationId: listPermissions
@@ -2516,6 +2685,14 @@ components:
       schema:
         type: string
         format: uuid
+    StockMovementId:
+      name: id
+      in: path
+      required: true
+      description: The stock movement's id (uuid, the 36-character form).
+      schema:
+        type: string
+        format: uuid
     SupplierId:
       name: id
       in: path
@@ -3352,6 +3529,114 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/StockLevel'
+    StockMovementStaff:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+    StockMovement:
+      type: object
+      additionalProperties: false
+      required: [id, created_at, variant, product, delta, reason, order_id, purchase_order_id, staff, note]
+      properties:
+        id:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        variant:
+          $ref: '#/components/schemas/StockLevelRef'
+        product:
+          $ref: '#/components/schemas/StockLevelRef'
+        delta:
+          type: integer
+          format: int32
+          description: Never 0; negative takes stock out.
+        reason:
+          type: string
+          enum: [purchase, sale, return, adjustment, transfer]
+        order_id:
+          type: string
+          format: uuid
+          nullable: true
+        purchase_order_id:
+          type: string
+          format: uuid
+          nullable: true
+        staff:
+          allOf:
+            - $ref: '#/components/schemas/StockMovementStaff'
+          nullable: true
+        note:
+          type: string
+          nullable: true
+    StockMovementResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/StockMovement'
+    StockMovementCursorList:
+      description: Cursor mode.
+      type: object
+      additionalProperties: false
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/StockMovement'
+        next_cursor:
+          type: string
+          nullable: true
+          description: Pass it as `cursor` for the next page; `null` on the last page.
+    StockMovementMany:
+      description: Many mode (`ids`).
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/StockMovement'
+    StockAdjustmentCreate:
+      type: object
+      additionalProperties: false
+      required: [variant_id, delta, note]
+      properties:
+        variant_id:
+          type: string
+          format: uuid
+        delta:
+          type: integer
+          description: Non-zero, at most 1,000,000 either way.
+        note:
+          type: string
+          description: Why; 1 to 500 characters after trimming.
+    StockAdjustment:
+      type: object
+      additionalProperties: false
+      required: [movement, level]
+      properties:
+        movement:
+          $ref: '#/components/schemas/StockMovement'
+        level:
+          $ref: '#/components/schemas/StockLevel'
+    StockAdjustmentResponse:
+      type: object
+      additionalProperties: false
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/StockAdjustment'
     SupplierCreate:
       type: object
       additionalProperties: false

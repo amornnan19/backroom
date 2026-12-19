@@ -1,5 +1,6 @@
-// Package stock serves /api/v1/stock-levels: the first tenant-scoped
-// resource, read-only. Movements and adjustments come with a later issue.
+// Package stock serves the stock of a branch: /api/v1/stock-levels (read-only),
+// /api/v1/stock-movements (the ledger, read-only) and POST
+// /api/v1/stock-adjustments. Apply is the one writer of the ledger.
 package stock
 
 import (
@@ -61,6 +62,9 @@ func New(pool *pgxpool.Pool, log *slog.Logger) *Handler {
 func (h *Handler) Register(r *httpx.Router) {
 	r.HandleTenant(http.MethodGet, basePath, httpx.Require("stock:list"), httpx.Handle(h.log, h.list))
 	r.HandleTenant(http.MethodGet, basePath+"/{id}", httpx.Require("stock:show"), httpx.Handle(h.log, h.get))
+	r.HandleTenant(http.MethodGet, movementsPath, httpx.Require("stock:list"), httpx.Handle(h.log, h.listMovements))
+	r.HandleTenant(http.MethodGet, movementsPath+"/{id}", httpx.Require("stock:show"), httpx.Handle(h.log, h.getMovement))
+	r.HandleTenant(http.MethodPost, adjustmentsPath, httpx.Require("stock:adjust"), httpx.Handle(h.log, h.adjust))
 }
 
 type ref struct {

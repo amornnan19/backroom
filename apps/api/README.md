@@ -5,7 +5,9 @@ a PostgreSQL pool, health endpoints, graceful shutdown, the database schema
 (migrations and sqlc), session authentication (`/api/v1/auth`), suppliers
 (`/api/v1/suppliers`), the category tree (`/api/v1/categories`) and products with
 their variants (`/api/v1/products`), image uploads (`/api/v1/uploads`) and the first
-tenant-scoped resource, stock levels (`/api/v1/stock-levels`, read-only). The other resources come in later issues.
+tenant-scoped resources: stock levels (`/api/v1/stock-levels`, read-only), the stock
+ledger (`/api/v1/stock-movements`) and stock adjustments (`/api/v1/stock-adjustments`).
+The other resources come in later issues.
 
 See [docs/spec.md](../../docs/spec.md): section 3 (stack), section 4 (domain
 model and rules), section 5 (API conventions), section 9 (tests).
@@ -58,7 +60,8 @@ so the health endpoints can report it. An unparseable `DATABASE_URL` stops it.
 Plain SQL goose migrations live in `migrations/` (`00001_core.sql` to
 `00006_audit.sql`), embedded for Go through `migrations.FS`. Invariants are in
 the database: `CHECK`, `UNIQUE`, foreign keys, and triggers that make
-`stock_movements` and `audit_logs` append-only. Ids are `uuid` with
+`stock_movements` and `audit_logs` append-only and keep `stock_levels.on_hand`
+equal to the sum of the movements (see Stock ledger). Ids are `uuid` with
 `default uuidv7()`; the API bumps `updated_at` and `version` in its own
 `UPDATE` statements.
 
@@ -91,8 +94,9 @@ customers, purchase orders and orders in every status, a stock ledger, the
 stock levels derived from it, and a few audit log rows. The data is one SQL
 file, `internal/seed/seed.sql`, run in one transaction. It is repeatable: every
 row has a fixed id and an `on conflict do nothing` insert, so a second run
-changes nothing. Stock levels are never typed by hand; they are summed from the
-movements.
+changes nothing. Stock levels are never typed by hand: the seed inserts the
+movements and the ledger trigger makes the levels (created at 0 first, so they
+keep a stable id).
 
 `cmd/seed` refuses to run when `APP_ENV=production`, and refuses unless the
 host in `DATABASE_URL` is `127.0.0.1` or `localhost` (`SEED_FORCE=1` overrides
@@ -141,7 +145,7 @@ tests that need no database; `make test-db` runs all of them.
 
 ## Tenancy
 
-Branch resources (`stock_levels`, and later movements, purchase orders and
+Branch resources (`stock_levels`, `stock_movements`, and later purchase orders and
 orders) are tenant-scoped: the active branch is the `X-Branch-Id` header, and
 `internal/tenant` checks it on every request. Global resources (products,
 categories, suppliers, uploads) do not run the check and ignore the header,
@@ -190,7 +194,12 @@ valid or not.
   (`isolation_fixtures_test.go`: a `create` for a record in a branch, the path
   placeholders, `matchAll`); without it the suite fails and says what to add.
   A route under a `tenant.Resources` segment that is not `HandleTenant` fails
-  too. A tenant route with no record id that is not a `GET` list has no check
+  too. A tenant route that is a `POST` to a path with no record id is a
+  *create route*: the suite calls it in branch A with a valid body and checks
+  that every new row carries A and that B's rows in the fixture's `tables` are
+  unchanged, then sends the same body with `branch_id` of B (400, nothing
+  written anywhere). It needs `tables` and a `createBody` in the fixture. Any
+  other tenant route with no record id that is not a `GET` list has no check
   yet and fails the suite until one is written.
 - **Answers.** 400: the header is missing, empty, not a uuid or sent twice. 403
   `no access to this branch`: the branch does not exist, is inactive or is not
@@ -643,6 +652,71 @@ routes show it.
   that list the same products in opposite orders cannot deadlock.
 - Limit: bulk create inserts the variants one statement each; batch them
   before the CSV import calls `createMany` with many products.
+
+## Stock ledger (`internal/stock`)
+
+Rule 1 of the spec, "a level always equals the sum of its movements", is kept
+by the database, not by discipline. Migration `00012_stock_ledger.sql`:
+
+- an `after insert` trigger on `stock_movements` adds the delta to the level
+  of `(branch_id, variant_id)` (creating it at 0 first), bumping `version` and
+  `updated_at`. A movement that would break the level's `CHECK`s
+  (`on_hand >= 0`, `reserved <= on_hand`) fails with 23514 and the movement is
+  not stored;
+- a `before insert or update of on_hand, branch_id, variant_id` trigger on
+  `stock_levels` refuses (23514, constraint `stock_levels_on_hand_by_ledger`)
+  any statement of its own that sets `on_hand`, and, at any depth, any change
+  of a level's `(branch_id, variant_id)`, so a level's `on_hand` and key cannot
+  be written except by a movement. A level may be inserted at 0, which is how
+  the writer creates the row it locks, and `reserved` is not guarded;
+- an index `stock_movements (branch_id, id desc)` serves the newest-first list;
+- `stock_levels` rows cannot be deleted (23001), like the ledger itself.
+
+The migration repairs a database whose levels were typed by hand: it inserts an
+`Opening balance` adjustment for each pair whose level and ledger differ (the
+down migration leaves them: the ledger is append-only), then checks the rule
+and fails if it still does not hold.
+
+**Writing the ledger.** `stock.Apply(ctx, tx, scope, entries)` is the only code
+that inserts into `stock_movements`; every writer (adjustments now, purchase
+orders and orders later) calls it inside its own transaction. It: refuses an
+empty list, a zero delta, more than 500 entries and the zero `Scope` (500, a
+programming error); sorts the distinct variant ids; creates the missing levels
+(`insert ... on conflict do nothing`); locks the levels with
+`select ... where variant_id = any($2) order by variant_id for update`; checks
+in Go that every variant stays `>= 0` and `>= reserved` and otherwise returns
+`*stock.Insufficient` (`VariantID`, `OnHand`, `Reserved`, `Delta`, and
+`Negative()` to tell the two apart) having written nothing; returns
+`*stock.TooLarge` (`VariantID`) when a variant's `on_hand` would pass
+2,147,483,647, at the end or at the peak of the call (the adjustment handler
+answers 422 on `delta`, `would make stock too large`); inserts the movements
+with the positive deltas first, then the negative ones, each in the order
+given (the ids are still UUIDv7 in that order), so a `[-5, +10]` on an empty
+level succeeds, the check being on the sum of each variant; and returns the levels it touched in ascending
+`variant_id`. `Entry.ID` is optional (zero gets a UUIDv7); a caller that needs
+to read its movement back sets it. `branch_id` and `staff_id` come from the
+`Scope`. Lock order, project-wide: a caller that allocates a document number
+locks the `document_counters` row **before** `Apply`; `Apply` then locks levels
+in ascending `variant_id`; nothing is locked after it. The tests prove the
+order from the statements the database received (a pgx query tracer), and that
+two callers with the same variants in opposite orders never deadlock.
+
+The seed must not be run against a database migrated down below version 12 and
+then up again: the migration would then repair its levels with `Opening
+balance` adjustments instead of leaving the ledger the seed wrote.
+
+**Routes** (all tenant-scoped):
+
+| Route | Permission | Answers |
+|---|---|---|
+| `POST /stock-adjustments` `{variant_id, delta, note}` | `stock:adjust` | 201 `{data: {movement, level}}`. `delta` is a non-zero integer, at most 1,000,000 either way; `note` is required (1 to 500 characters after trimming); an unknown variant is 422 on `variant_id`; a result below zero is 422 on `delta` (`would make stock negative`), below reserved stock 422 on `delta` (`would go below reserved stock`). A `branch_id` in the body is an unknown field (400): the branch is the header's. It is not idempotent: a repeated call adjusts again. |
+| `GET /stock-movements` | `stock:list` | Cursor mode only, newest id first; no `sort`, and a request with neither `cursor` nor `ids` is a 422 on `cursor`. Filters: `variant.id` (`eq`), `variant.sku` and `product.name` (`contains`), `reason` (`in`), `created_at` (`between`), `delta` (`gt`, `lt`). `ids` is supported. |
+| `GET /stock-movements/{id}` | `stock:show` | One movement; another branch's is 404. |
+
+A movement row is `{id, created_at, variant, product, delta, reason, order_id,
+purchase_order_id, staff: {id, name} | null, note}`. There is no `PATCH`, `PUT`
+or `DELETE`: those answer 405 from the router, and the append-only trigger
+refuses a direct update or delete.
 
 ## Uploads (`internal/uploads`)
 

@@ -264,13 +264,17 @@ func TestDefaultIDIsV7(t *testing.T) {
 func TestStockCannotGoNegative(t *testing.T) {
 	pool := testdb.New(t)
 	f := newFixture(t, pool)
-	_, err := pool.Exec(context.Background(),
-		`insert into stock_levels (branch_id, variant_id, on_hand) values ($1, $2, -1)`, f.branch, f.variant)
-	expectCode(t, err, checkViolation, "on_hand = -1")
+	// A level is moved by movements only (see 00012), so the CHECK on on_hand
+	// is reached through them.
+	expectCode(t, f.move(pool, "adjustment", -1, nil, nil), checkViolation, "a movement of -1 on a variant with no stock")
 
-	mustExec(t, pool, `insert into stock_levels (branch_id, variant_id, on_hand) values ($1, $2, 1)`, f.branch, f.variant)
-	_, err = pool.Exec(context.Background(), `update stock_levels set on_hand = on_hand - 2`)
-	expectCode(t, err, checkViolation, "on_hand driven below zero by update")
+	if err := f.move(pool, "adjustment", 1, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	expectCode(t, f.move(pool, "adjustment", -2, nil, nil), checkViolation, "on_hand driven below zero by a movement")
+	if got := queryStrings(t, pool, `select on_hand::text from stock_levels`); !slices.Equal(got, []string{"1"}) {
+		t.Errorf("on_hand after the refused movements = %v, want [1]", got)
+	}
 }
 
 func TestStockLevelConstraints(t *testing.T) {
@@ -278,10 +282,14 @@ func TestStockLevelConstraints(t *testing.T) {
 	f := newFixture(t, pool)
 	ctx := context.Background()
 
-	_, err := pool.Exec(ctx, `insert into stock_levels (branch_id, variant_id, on_hand, reserved) values ($1, $2, 1, 2)`, f.branch, f.variant)
+	if err := f.move(pool, "adjustment", 2, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, err := pool.Exec(ctx, `update stock_levels set reserved = 3`)
 	expectCode(t, err, checkViolation, "reserved > on_hand")
 
-	mustExec(t, pool, `insert into stock_levels (branch_id, variant_id, on_hand, reserved) values ($1, $2, 2, 2)`, f.branch, f.variant)
+	mustExec(t, pool, `update stock_levels set reserved = 2`)
+	expectCode(t, f.move(pool, "adjustment", -1, nil, nil), checkViolation, "a movement that takes on_hand below reserved")
 	_, err = pool.Exec(ctx, `insert into stock_levels (branch_id, variant_id) values ($1, $2)`, f.branch, f.variant)
 	expectCode(t, err, uniqueViolation, "duplicate stock level for branch and variant")
 }
@@ -479,6 +487,10 @@ func TestExactlyOnce(t *testing.T) {
 func TestStockMovementShape(t *testing.T) {
 	pool := testdb.New(t)
 	f := newFixture(t, pool)
+	// A movement that takes stock out needs stock to take (see 00012).
+	if err := f.move(pool, "adjustment", 10, nil, nil); err != nil {
+		t.Fatal(err)
+	}
 
 	cases := []struct {
 		name   string
@@ -522,6 +534,9 @@ func TestDocumentsWithMovementsCannotBeDeleted(t *testing.T) {
 	f := newFixture(t, pool)
 	ctx := context.Background()
 
+	if err := f.move(pool, "adjustment", 5, nil, nil); err != nil { // the stock the sale takes
+		t.Fatal(err)
+	}
 	if err := f.move(pool, "sale", -1, f.order, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -581,7 +596,6 @@ func TestDeleteRules(t *testing.T) {
 	mustExec(t, pool, `insert into stock_levels (branch_id, variant_id) values ($1, $2)`, f.branch, f.variant)
 	_, err := pool.Exec(ctx, `delete from products where id = $1`, f.product)
 	expectCode(t, err, restrictViolation, "delete product whose variant has a stock level")
-	mustExec(t, pool, `delete from stock_levels`)
 
 	// ... nor a variant that has a stock movement.
 	if err := f.move(pool, "adjustment", 1, nil, nil); err != nil {
@@ -589,6 +603,13 @@ func TestDeleteRules(t *testing.T) {
 	}
 	_, err = pool.Exec(ctx, `delete from product_variants where id = $1`, f.variant)
 	expectCode(t, err, restrictViolation, "delete variant with a stock movement")
+	// A movement now makes its level, so the delete above is also stopped by
+	// the level; the movement's own key is read from the catalog.
+	if got := queryStrings(t, pool, `select c.confdeltype::text from pg_constraint c
+		join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+		where c.conrelid = 'stock_movements'::regclass and c.contype = 'f' and a.attname = 'variant_id'`); !slices.Equal(got, []string{"r"}) {
+		t.Errorf("delete rule of stock_movements.variant_id = %v, want [r]", got)
+	}
 
 	// A product whose variants have no history takes them along.
 	var product2 uuid.UUID

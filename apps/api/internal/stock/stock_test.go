@@ -3,6 +3,7 @@ package stock_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/amornnan19/backroom/apps/api/internal/access"
@@ -34,10 +37,18 @@ const (
 
 type env struct {
 	t     *testing.T
-	pool  *pgxpool.Pool
+	pool  *pgxpool.Pool // the test's own statements, untraced
 	srv   *httptest.Server
 	token string
+	sql   *recorder // every statement the server sent
 }
+
+// applyPath is a route that exists only in these tests: it calls Apply with
+// the Scope of a real request, so the ledger writer can be driven directly.
+const applyPath = "/api/v1/stock-test/apply"
+
+// serverStatementTimeout makes a lock wait that never ends fail the test.
+const serverStatementTimeout = "5000"
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
@@ -45,18 +56,30 @@ func newEnv(t *testing.T) *env {
 	if err := seed.Run(context.Background(), pool); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
+	// Every test ends by checking rule 1 of the spec on whatever it left.
+	t.Cleanup(func() { assertLedger(t, pool) })
+	rec := &recorder{}
+	cfg := pool.Config().Copy()
+	cfg.ConnConfig.Tracer = rec
+	cfg.ConnConfig.RuntimeParams["statement_timeout"] = serverStatementTimeout
+	traced, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(traced.Close)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	authn := auth.New(pool, log, mailer.None{Logger: log}, auth.Options{PublicURL: "http://localhost:5173"})
+	authn := auth.New(traced, log, mailer.None{Logger: log}, auth.Options{PublicURL: "http://localhost:5173"})
 	t.Cleanup(func() { _ = authn.Close(context.Background()) })
-	srv, _ := httpserver.Build(config.Config{}, log, pool, func(r *httpx.Router) {
+	srv, _ := httpserver.Build(config.Config{}, log, traced, func(r *httpx.Router) {
 		authn.Register(r)
-		r = r.WithGuard(access.New(pool, log, authn, tenant.New(pool, log)))
-		products.New(pool, log).Register(r)
-		stock.New(pool, log).Register(r)
+		r = r.WithGuard(access.New(traced, log, authn, tenant.New(traced, log)))
+		products.New(traced, log).Register(r)
+		stock.New(traced, log).Register(r)
+		r.HandleTenant(http.MethodPost, applyPath, httpx.Require("stock:adjust"), httpx.Handle(log, applyHandler(traced)))
 	})
 	ts := httptest.NewServer(srv.Handler)
 	t.Cleanup(ts.Close)
-	e := &env{t: t, pool: pool, srv: ts}
+	e := &env{t: t, pool: pool, srv: ts, sql: rec}
 
 	req, _ := http.NewRequest("POST", ts.URL+"/api/v1/auth/login", strings.NewReader(`{"email":"owner@backroom.test","password":"`+seed.DevPassword+`"}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -143,6 +166,47 @@ func (e *env) ids(branch string) []string {
 		out = append(out, id)
 	}
 	return out
+}
+
+// applyHandler calls stock.Apply for the entries in the body, in the order
+// given, with the request's Scope. An *Insufficient is a 409 and a *TooLarge
+// a 422.
+func applyHandler(pool *pgxpool.Pool) httpx.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		sc, _ := tenant.FromContext(r.Context())
+		var body struct {
+			Entries []struct {
+				VariantID uuid.UUID `json:"variant_id"`
+				Delta     int32     `json:"delta"`
+			} `json:"entries"`
+		}
+		if err := httpx.DecodeJSON(w, r, &body); err != nil {
+			return err
+		}
+		entries := make([]stock.Entry, len(body.Entries))
+		for i, e := range body.Entries {
+			entries[i] = stock.Entry{VariantID: e.VariantID, Delta: e.Delta, Reason: "adjustment", Note: "test"}
+		}
+		var levels []stock.Level
+		err := pgx.BeginFunc(r.Context(), pool, func(tx pgx.Tx) error {
+			var err error
+			levels, err = stock.Apply(r.Context(), tx, sc, entries)
+			return err
+		})
+		var short *stock.Insufficient
+		if errors.As(err, &short) {
+			return httpx.Conflict("insufficient")
+		}
+		var large *stock.TooLarge
+		if errors.As(err, &large) {
+			return httpx.Validation(map[string][]string{"entries": {"too large"}})
+		}
+		if err != nil {
+			return err
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"data": levels})
+		return nil
+	}
 }
 
 func idsOf(p page) []string {
